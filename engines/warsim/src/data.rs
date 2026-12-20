@@ -7,6 +7,7 @@ use std::fmt;
 
 use cw_math::{Fx, Vec2};
 use serde::{Deserialize, Serialize};
+use warcomputer::modifiers::Modifier;
 use warcomputer::{Rules, WeaponProfile};
 
 use crate::map::{Map, MapDef};
@@ -251,12 +252,16 @@ pub struct Era {
     pub terrain: Vec<Terrain>,
     /// Indexed by `FormationId`, in key order.
     pub formations: Vec<Formation>,
+    /// The `modifiers` section, in key order.
+    pub modifiers: Vec<Modifier>,
+    /// Weapon keys, indexed by `WeaponId`, for modifiers.
+    pub weapon_keys: Vec<String>,
 }
 
 impl Era {
-    /// Reads the `rules` and `formations` (both optional), `weapons`, `blocks` and
-    /// `terrain` sections of merged War Pack content; `section` returns one as RON
-    /// text.
+    /// Reads the `rules`, `formations` and `modifiers` (all optional), `weapons`,
+    /// `blocks` and `terrain` sections of merged War Pack content; `section` returns
+    /// one as RON text.
     pub fn load(section: impl Fn(&str) -> Option<String>) -> Result<Era, LoadError> {
         let need = |name: &str| section(name).ok_or_else(|| LoadError(format!("the packs have no `{name}` section")));
         let rules = match section("rules") {
@@ -272,6 +277,10 @@ impl Era {
                 Some(src) => parse_ron("formations", &src)?,
                 None => BTreeMap::new(),
             },
+            match section("modifiers") {
+                Some(src) => parse_ron("modifiers", &src)?,
+                None => BTreeMap::new(),
+            },
         )
     }
 
@@ -281,6 +290,7 @@ impl Era {
         blocks: BTreeMap<String, UnitTypeDef>,
         terrain: BTreeMap<String, TerrainDef>,
         formations: BTreeMap<String, FormationDef>,
+        modifiers: BTreeMap<String, Modifier>,
     ) -> Result<Era, LoadError> {
         if formations.len() > usize::from(u8::MAX) {
             return err("formations: at most 255");
@@ -352,8 +362,41 @@ impl Era {
             }
             kinds.push(Terrain { key, def });
         }
-        let formations = formations.into_iter().map(|(key, def)| Formation { key, def }).collect();
-        Ok(Era { rules, weapons: weapons.into_values().collect(), unit_types, terrain: kinds, formations })
+        let formations: Vec<Formation> = formations.into_iter().map(|(key, def)| Formation { key, def }).collect();
+        let weapon_keys: Vec<String> = weapons.keys().cloned().collect();
+        // Catch typos: every key and tag a modifier names must exist.
+        for (key, m) in &modifiers {
+            let w = &m.when;
+            let tags = w.attacker.iter().chain(&w.target);
+            for t in tags {
+                let carried = unit_types.iter().any(|u| u.has_tag(t)) || formations.iter().any(|f| f.tags.contains(t));
+                if !carried {
+                    return err(format!("modifier {key}: no block type or formation has the tag {t}"));
+                }
+            }
+            for f in w.attacker_formation.iter().chain(&w.target_formation) {
+                if !formations.iter().any(|g| &g.key == f) {
+                    return err(format!("modifier {key}: unknown formation {f}"));
+                }
+            }
+            for t in w.attacker_terrain.iter().chain(&w.target_terrain) {
+                if !kinds.iter().any(|k| &k.key == t) {
+                    return err(format!("modifier {key}: unknown terrain {t}"));
+                }
+            }
+            if let Some(wk) = w.weapon.iter().find(|wk| !weapon_keys.contains(wk)) {
+                return err(format!("modifier {key}: unknown weapon {wk}"));
+            }
+        }
+        Ok(Era {
+            rules,
+            weapons: weapons.into_values().collect(),
+            unit_types,
+            terrain: kinds,
+            formations,
+            modifiers: modifiers.into_values().collect(),
+            weapon_keys,
+        })
     }
 
     pub fn unit_type(&self, id: UnitTypeId) -> &UnitType {
@@ -450,6 +493,10 @@ pub struct ScenarioDef {
     /// The battle ends after this many minutes of battle time.
     #[serde(default = "default_minutes")]
     pub max_minutes: u32,
+    /// The weather, ground and light, such as "rain" or "soaked_ground", for
+    /// modifiers to test.
+    #[serde(default)]
+    pub conditions: Vec<String>,
 }
 
 /// A validated scenario with its map built.

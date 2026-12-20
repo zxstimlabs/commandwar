@@ -258,6 +258,7 @@ name = "warcomputer"
 version = "0.1.0"
 dependencies = [
  "cw-math",
+ "ron",
  "serde",
  "ts-rs",
 ]

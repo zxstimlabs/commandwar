@@ -3,6 +3,7 @@ use std::sync::Arc;
 use cw_math::{Checksum, Fx, Rng, Vec2};
 use serde::{Deserialize, Serialize};
 use warcomputer::cohesion::Cohesion;
+use warcomputer::modifiers::{Attack, Effects, Party, Situation, effects};
 use warcomputer::{Aspect, Losses, MoraleState, morale_cap};
 
 use crate::data::{Era, Formation, FormationId, LoadError, Rect, Scenario, UnitType, UnitTypeId};
@@ -178,6 +179,8 @@ pub struct World {
     pub description: String,
     /// The era as players read it (the scenario's `era`).
     pub era_name: String,
+    /// The battle's weather, ground and light (the scenario's `conditions`).
+    pub conditions: Vec<String>,
     pub sides: Vec<Side>,
     /// Indexed by `UnitId`. Units are never removed; see `Unit::gone`.
     pub units: Vec<Unit>,
@@ -261,6 +264,7 @@ impl World {
             name: def.name,
             description: def.description,
             era_name: def.era,
+            conditions: def.conditions,
             sides,
             units,
             couriers: Vec::new(),
@@ -324,6 +328,54 @@ impl World {
         }
         let u = self.unit(unit);
         Aspect::of(u.pos, u.facing, from)
+    }
+
+    /// `unit` as modifiers see it.
+    fn party(&self, unit: UnitId) -> Party<'_> {
+        let u = self.unit(unit);
+        let formation = self.formation_of(unit);
+        Party {
+            tags: [&self.unit_type(unit).tags, formation.map_or(&[][..], |f| &f.tags[..])],
+            formation: formation.map(|f| f.key.as_str()),
+            terrain: &self.era.terrain(self.map.terrain_at(u.pos)).key,
+            state: u.state,
+        }
+    }
+
+    /// The modifiers' effects on a blow of kind `attack` from `attacker` on
+    /// `target`, or with no attack, on `attacker` itself (its speed).
+    pub fn effects(
+        &self,
+        attack: Option<Attack>,
+        attacker: UnitId,
+        target: Option<UnitId>,
+        surprised: bool,
+    ) -> Effects {
+        if self.era.modifiers.is_empty() {
+            return Effects::default();
+        }
+        let a = self.unit(attacker);
+        let weapon = match attack {
+            Some(Attack::Fire) => self.unit_type(attacker).weapon.map(|w| self.era.weapon_keys[w.0 as usize].as_str()),
+            _ => None,
+        };
+        let s = Situation {
+            attack,
+            attacker: self.party(attacker),
+            target: target.map(|t| self.party(t)),
+            weapon,
+            aspect: target.map_or(Aspect::Front, |t| self.struck_on(t, a.pos)),
+            range: target.map_or(Fx::ZERO, |t| a.pos.distance(self.unit(t).pos)),
+            surprised,
+            conditions: &self.conditions,
+        };
+        effects(&self.era.modifiers, &s)
+    }
+
+    /// Hasn't been hit for long enough to count as out of the fight.
+    pub fn calm(&self, unit: UnitId) -> bool {
+        let u = self.unit(unit);
+        u.last_hit.is_none_or(|t| Fx::from_int(i64::from(self.tick - t)) >= self.era.rules.morale.calm_after_secs)
     }
 
     /// Share of the side's starting men still in fighting units.

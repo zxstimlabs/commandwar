@@ -13,6 +13,7 @@
 //!   Routing.
 //! - **Cohesion** (`cohesion`): disorder, fatigue and surprise.
 //! - **Movement** (`movement`): slopes, and how fast routing men run.
+//! - **Modifiers** (`modifiers`): era rules written as data in War Packs.
 //! - **Command** (`command`): how long a messenger takes.
 //! - **Outcome** (`outcome`): when a unit or an army is finished, and who wins.
 //! - **Odds and power** (`odds`): predictions without randomness, used by WarBrain
@@ -25,10 +26,12 @@
 //! result on every platform.
 //!
 //! Every number it uses lives in [`Rules`], a War Pack's `rules` section. Each one
-//! has a default, so a pack lists only what its era changes.
+//! has a default, so a pack lists only what its era changes. Rules a pack adds
+//! without code are [`modifiers::Modifier`]s, its `modifiers` section.
 
 pub mod cohesion;
 pub mod command;
+pub mod modifiers;
 mod morale;
 pub mod movement;
 pub mod odds;

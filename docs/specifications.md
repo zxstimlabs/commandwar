@@ -150,13 +150,14 @@ Modifiers let a War Pack add era rules without code. Each one has conditions and
 effects:
 
 ```ron
-modifiers: [
+modifiers: {
     // Cavalry can't break a formed square, and guns tear into one.
-    (when: (attacker: ["mounted"], target_formation: "square", attack: Melee), power: 0.4, impact: 0.2),
-    (when: (weapon: ["cannon"], target_formation: "square"), lethality: 2.0),
+    "horse_against_square": (when: (attacker: "mounted", target_formation: "square", attack: Melee),
+                             power: 0.4, impact: 0.2),
+    "guns_against_square": (when: (weapon: "cannon", target_formation: "square"), lethality: 2.0),
     // Shields locked overhead.
-    (when: (target_formation: "testudo", attack: Fire), lethality: 0.3),
-]
+    "testudo": (when: (target_formation: "testudo", attack: Fire), lethality: 0.3),
+}
 ```
 
 - **Conditions** can test the attacker's and target's tags, formations and morale
@@ -165,8 +166,9 @@ modifiers: [
   conditions (weather, ground, light) and whether the target was surprised.
 - **Effects** multiply named quantities: lethality, melee power, charge impact,
   morale shock, speed, sight, concealment, and others as rules need them.
-- Every matching modifier applies, in the order the merged War Packs list them,
-  so results are identical everywhere.
+- Modifiers are keyed by name, so a later pack can change or neutralise one.
+- Every matching modifier applies, in key order, so results are identical
+  everywhere.
 
 ## 6. WarSim: the battle
 

@@ -4,7 +4,11 @@ import type { MapInfo } from "./MapInfo";
 import type { SideInfo } from "./SideInfo";
 import type { UnitInfo } from "./UnitInfo";
 
-export type BattleInfo = { name: string, description: string, era: string, tick_secs: number, max_ticks: number, 
+export type BattleInfo = { name: string, description: string, era: string, 
+/**
+ * Weather, ground and light, as War Pack keys such as "rain".
+ */
+conditions: Array<string>, tick_secs: number, max_ticks: number, 
 /**
  * An army quits the field when the share of its men in fighting units drops below this.
  */

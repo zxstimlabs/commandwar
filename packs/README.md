@@ -39,8 +39,25 @@ Each content file is a RON struct whose fields are **sections**:
 | `blocks` | WarSim | Block types by key: tags, men, speed, weapon, melee, morale, size |
 | `terrain` | WarSim | Ground by key: name, speed, cover, sight blocked, concealment |
 | `formations` | WarSim | Formations by key: width, depth, speed, density, all-round, time to form, tags |
+| `modifiers` | WarComputer | Era rules as data: conditions, and what they multiply |
 | `scenarios` | WarSim | Battles by id: map, sides, armies |
 | `art` | Front-ends only | How the battle is presented, such as `menu_map: "papyrus"` |
+
+`modifiers` add rules without code. Each one has conditions (`when`) and multiplies
+`lethality`, `power` (melee and pursuit), `impact` (charges), `shock` or `speed`:
+
+```ron
+modifiers: {
+    "horse_against_square": (when: (attacker: "mounted", target_formation: "square", attack: Melee), power: 0.4),
+    "rain_on_powder": (when: (attack: Fire, conditions: "rain"), lethality: 0.5),
+}
+```
+
+Conditions can test the attack (`Fire`, `Melee`, `Charge`, `Pursuit`), the
+attacker's and target's tags, formations, terrain and morale states, the weapon,
+the aspect, the range, surprise, and the scenario's `conditions`. A list holds
+when any of its entries does. Names that exist nowhere in the packs are errors,
+so typos are caught when the battle loads.
 
 `rules.cohesion` turns on disorder (from marching, running, re-forming and
 formations such as a column), fatigue (from marching, running and fighting;

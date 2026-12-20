@@ -5,6 +5,7 @@
 
 use cw_math::{Fx, Vec2};
 use warcomputer::cohesion::{Activity, surprise_shock};
+use warcomputer::modifiers::Attack;
 use warcomputer::movement::{climb_factor, gives_up_pursuit, rout_speed};
 use warcomputer::outcome::{army_holds, points_winner, shattered};
 use warcomputer::{
@@ -210,8 +211,9 @@ impl World {
             // Taking up a new formation: it stands, and can't shoot.
             return Intent::busy(u.pos, None);
         }
-        let pace =
-            self.formation_of(u.id).map_or(Fx::ONE, |f| f.speed) * u.cohesion.speed_factor(&self.era.rules.cohesion);
+        let pace = self.formation_of(u.id).map_or(Fx::ONE, |f| f.speed)
+            * u.cohesion.speed_factor(&self.era.rules.cohesion)
+            * self.effects(None, u.id, None, false).speed;
         match u.order {
             Order::Hold => Intent::stay(u.pos, self.auto_face(i)),
             Order::Move { to } => {
@@ -398,12 +400,16 @@ impl World {
                 continue;
             };
             let e = &self.units[j];
+            let unseen = !u.seen_by(e.side);
+            let fx = self.effects(Some(Attack::Fire), u.id, Some(e.id), unseen && self.calm(e.id));
             let input = FireInput {
                 weapon,
                 men: u.men,
                 range: u.pos.distance(e.pos),
                 seconds: TICK_SECS,
-                effectiveness: u.state.effectiveness(&rules.morale) * u.cohesion.fire_factor(&rules.cohesion),
+                effectiveness: u.state.effectiveness(&rules.morale)
+                    * u.cohesion.fire_factor(&rules.cohesion)
+                    * fx.lethality,
                 height_diff: self.map.height_at(u.pos) - self.map.height_at(e.pos),
                 target_cover: self.era.terrain(self.map.terrain_at(e.pos)).cover,
                 target_armor: self.era.unit_type(e.kind).armor,
@@ -418,11 +424,11 @@ impl World {
                     target: j,
                     casualties,
                     captured: 0,
-                    weapon_shock: weapon.shock,
+                    weapon_shock: weapon.shock * fx.shock,
                     aspect: self.struck_on(e.id, u.pos),
                     attacker_elevation: self.map.height_at(u.pos),
                     direct_shock: Fx::ZERO,
-                    unseen: !u.seen_by(e.side),
+                    unseen,
                 });
             }
         }
@@ -464,7 +470,9 @@ impl World {
                 continue;
             }
             if e.state == MoraleState::Routing {
-                let captured = resolve_pursuit(u.men, t.pursuit, e.men, TICK_SECS, &rules.combat, &mut self.rng);
+                let power = self.effects(Some(Attack::Pursuit), u.id, Some(e.id), false).power;
+                let captured =
+                    resolve_pursuit(u.men, t.pursuit * power, e.men, TICK_SECS, &rules.combat, &mut self.rng);
                 if captured > 0 {
                     hits.push(Hit {
                         target: j,
@@ -482,16 +490,18 @@ impl World {
             let aspect = self.struck_on(e.id, u.pos);
             let height_diff = self.map.height_at(u.pos) - self.map.height_at(e.pos);
             if u.moving && t.charge_impact > Fx::ZERO {
+                let unseen = !u.seen_by(e.side);
+                let fx = self.effects(Some(Attack::Charge), u.id, Some(e.id), unseen && self.calm(e.id));
                 let shock = charge_shock(
                     &ChargeInput {
-                        impact: t.charge_impact,
+                        impact: t.charge_impact * fx.impact,
                         effectiveness: u.state.effectiveness(&rules.morale) * u.cohesion.melee_factor(&rules.cohesion),
                         height_diff,
                         struck_on: aspect,
                         defender_discipline: self.era.unit_type(e.kind).discipline,
                     },
                     &rules,
-                );
+                ) * fx.shock;
                 hits.push(Hit {
                     target: j,
                     casualties: 0,
@@ -500,7 +510,7 @@ impl World {
                     aspect,
                     attacker_elevation: self.map.height_at(u.pos),
                     direct_shock: shock,
-                    unseen: !u.seen_by(e.side),
+                    unseen,
                 });
                 events.push(Event::Charge { side: u.side, unit: u.id, target });
             }
@@ -537,27 +547,35 @@ impl World {
             if self.units[j].melee_with == Some(self.units[i].id) && j < i {
                 continue; // fought when visiting j
             }
-            let combatant = |a: usize, b: usize| {
+            let (fx_i, fx_j) = (
+                self.effects(Some(Attack::Melee), self.units[i].id, Some(m), false),
+                self.effects(Some(Attack::Melee), m, Some(self.units[i].id), false),
+            );
+            let combatant = |a: usize, b: usize, power: Fx| {
                 let (u, o) = (&self.units[a], &self.units[b]);
                 Combatant {
                     men: u.men,
                     melee: self.era.unit_type(u.kind).melee,
-                    effectiveness: u.state.effectiveness(&rules.morale) * u.cohesion.melee_factor(&rules.cohesion),
+                    effectiveness: u.state.effectiveness(&rules.morale)
+                        * u.cohesion.melee_factor(&rules.cohesion)
+                        * power,
                     elevation: self.map.height_at(u.pos),
                     struck_on: self.struck_on(u.id, o.pos),
                     cover: self.era.terrain(self.map.terrain_at(u.pos)).cover,
                     armor: self.era.unit_type(u.kind).armor,
                 }
             };
-            let (a, b) = (combatant(i, j), combatant(j, i));
+            let (a, b) = (combatant(i, j, fx_i.power), combatant(j, i, fx_j.power));
             let (on_a, on_b) = resolve_melee(&a, &b, TICK_SECS, &rules, &mut self.rng);
-            for (target, casualties, struck, attacker) in [(i, on_a, a, b), (j, on_b, b, a)] {
+            for (target, casualties, struck, attacker, shock) in
+                [(i, on_a, a, b, fx_j.shock), (j, on_b, b, a, fx_i.shock)]
+            {
                 if casualties > 0 {
                     hits.push(Hit {
                         target,
                         casualties,
                         captured: 0,
-                        weapon_shock: rules.combat.melee_shock,
+                        weapon_shock: rules.combat.melee_shock * shock,
                         aspect: struck.struck_on,
                         attacker_elevation: attacker.elevation,
                         direct_shock: Fx::ZERO,

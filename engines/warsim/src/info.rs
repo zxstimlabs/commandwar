@@ -13,6 +13,8 @@ pub struct BattleInfo {
     pub name: String,
     pub description: String,
     pub era: String,
+    /// Weather, ground and light, as War Pack keys such as "rain".
+    pub conditions: Vec<String>,
     pub tick_secs: f64,
     pub max_ticks: u32,
     /// An army quits the field when the share of its men in fighting units drops below this.
@@ -96,6 +98,7 @@ impl World {
             name: self.name.clone(),
             description: self.description.clone(),
             era: self.era_name.clone(),
+            conditions: self.conditions.clone(),
             tick_secs: TICK_SECS.to_f64(),
             max_ticks: self.max_ticks,
             army_breaks_below: self.era.rules.outcome.army_breaks_below.to_f64(),
