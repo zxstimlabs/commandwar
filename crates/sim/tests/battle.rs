@@ -1,0 +1,144 @@
+use cw_math::{Fx, Vec2};
+use cw_sim::{Command, CommandError, Event, Order, Phase, SideId, UnitId, World};
+
+const ERA: &str = include_str!("../../../data/eras/napoleonic.ron");
+const RIDGE: &str = include_str!("../../../data/scenarios/the_ridge.ron");
+
+const BLUE: SideId = SideId(0);
+const RED: SideId = SideId(1);
+
+fn world(seed: u64) -> World {
+    World::from_ron(ERA, RIDGE, seed).expect("data files load")
+}
+
+fn unit_named(w: &World, name: &str) -> UnitId {
+    w.units.iter().find(|u| u.name == name).unwrap().id
+}
+
+fn start(w: &mut World) {
+    w.apply(BLUE, &Command::Ready).unwrap();
+    let ev = w.apply(RED, &Command::Ready).unwrap();
+    assert!(ev.contains(&Event::BattleStarted));
+}
+
+/// Crude scripted commander for tests: every idle fighting unit attacks the
+/// nearest enemy, ignoring fog of war.
+fn script_attacks(w: &mut World) {
+    let mut cmds = Vec::new();
+    for u in w.units.iter().filter(|u| u.fighting() && u.order == Order::Hold) {
+        if w.pending_orders(u.id).next().is_some() {
+            continue;
+        }
+        let nearest =
+            w.units.iter().filter(|e| e.side != u.side && e.fighting()).min_by_key(|e| e.pos.distance_sq(u.pos));
+        if let Some(e) = nearest {
+            cmds.push((u.side, Command::Order { unit: u.id, order: Order::Attack { target: e.id } }));
+        }
+    }
+    for (side, cmd) in cmds {
+        w.apply(side, &cmd).unwrap();
+    }
+}
+
+fn run_scripted(seed: u64, ticks: u32) -> World {
+    let mut w = world(seed);
+    start(&mut w);
+    for _ in 0..ticks {
+        if w.tick.is_multiple_of(30) {
+            script_attacks(&mut w);
+        }
+        w.step();
+        if matches!(w.phase, Phase::Ended { .. }) {
+            break;
+        }
+    }
+    w
+}
+
+#[test]
+fn loads_the_ridge() {
+    let w = world(1);
+    assert_eq!(w.sides.len(), 2);
+    assert_eq!(w.units.len(), 22);
+    assert_eq!(w.phase, Phase::Deployment);
+    // The ridge crest stands well above the valley floor.
+    let crest = w.elevation(Vec2::from_int(2000, 1150));
+    let valley = w.elevation(Vec2::from_int(2000, 2400));
+    assert!(crest - valley > Fx::from_int(25), "crest {crest} valley {valley}");
+}
+
+#[test]
+fn reverse_slope_hides_the_red_line() {
+    let w = world(1);
+    let line = unit_named(&w, "Line III");
+    assert!(!w.unit(line).seen_by(BLUE), "Line III should be hidden behind the ridge");
+    // A Blue unit that crosses the crest finds them.
+    let mut w = w;
+    let rifles = unit_named(&w, "Rifles");
+    w.units[rifles.index()].pos = Vec2::from_int(1800, 1080);
+    w.update_spotting();
+    assert!(w.unit(line).seen_by(BLUE));
+}
+
+#[test]
+fn deployment_rules() {
+    let mut w = world(1);
+    let first = unit_named(&w, "1st Line");
+    let outside = Command::Deploy { unit: first, pos: Vec2::from_int(1000, 1500), facing: None };
+    assert_eq!(w.apply(BLUE, &outside), Err(CommandError::OutsideDeployZone));
+    let enemy = unit_named(&w, "Line I");
+    let steal = Command::Deploy { unit: enemy, pos: Vec2::from_int(1000, 2500), facing: None };
+    assert_eq!(w.apply(BLUE, &steal), Err(CommandError::NotYourUnit));
+    // Opening orders take effect immediately, with no courier.
+    let to = Vec2::from_int(1100, 1900);
+    w.apply(BLUE, &Command::Order { unit: first, order: Order::Move { to } }).unwrap();
+    assert_eq!(w.unit(first).order, Order::Move { to });
+    assert!(w.couriers.is_empty());
+    // Time does not pass until everyone is ready.
+    assert!(w.step().is_empty());
+    assert_eq!(w.tick, 0);
+}
+
+#[test]
+fn orders_ride_with_couriers() {
+    let mut w = world(1);
+    start(&mut w);
+    let unit = unit_named(&w, "1st Hussars");
+    let dist = w.side(BLUE).general.distance(w.unit(unit).pos).to_f64();
+    let order = Order::Move { to: Vec2::from_int(700, 2200) };
+    let ev = w.apply(BLUE, &Command::Order { unit, order }).unwrap();
+    let expected = (20.0 + dist / 6.0).ceil() as u32;
+    assert_eq!(ev, vec![Event::OrderSent { side: BLUE, unit, eta: expected }]);
+    for _ in 0..expected - 1 {
+        w.step();
+        assert_eq!(w.unit(unit).order, Order::Hold, "order arrived early at tick {}", w.tick);
+    }
+    let ev = w.step();
+    assert!(ev.contains(&Event::OrderReceived { side: BLUE, unit }));
+    assert_eq!(w.unit(unit).order, order);
+}
+
+#[test]
+fn same_seed_same_battle() {
+    let a = run_scripted(7, 1500);
+    let b = run_scripted(7, 1500);
+    assert_eq!(a.checksum(), b.checksum());
+    let c = run_scripted(8, 1500);
+    assert_ne!(a.checksum(), c.checksum());
+}
+
+#[test]
+fn a_battle_reaches_a_result() {
+    let w = run_scripted(3, 4 * 3600);
+    assert!(matches!(w.phase, Phase::Ended { .. }), "still fighting at tick {}", w.tick);
+    let lost: u32 = w.units.iter().map(|u| u.losses.total()).sum();
+    assert!(lost > 500, "only {lost} casualties");
+}
+
+#[test]
+fn world_round_trips_through_serde() {
+    let w = run_scripted(5, 600);
+    let json = ron::to_string(&w).unwrap();
+    let back: World = ron::from_str(&json).unwrap();
+    assert_eq!(back.checksum(), w.checksum());
+}

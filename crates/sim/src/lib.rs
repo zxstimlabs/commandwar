@@ -1,0 +1,53 @@
+//! # Battle simulation
+//!
+//! The world a battle happens in: the map (ground cover, elevation, line of sight),
+//! the armies, orders carried by couriers, movement, spotting and the tick loop. It
+//! calls WarComputer, the combat engine (`warcomputer`), to resolve fighting and
+//! exposes a `Perception` per side for WarBrain, the AI engine (`warbrain`), to read.
+//! It never depends on WarBrain.
+//!
+//! The contract with any host (web, desktop engine, CLI):
+//! - Load: `World::from_ron(era, scenario, seed)`.
+//! - Input: `World::apply(side, &Command)`, at any time.
+//! - Advance: `World::step()` runs one tick (`TICK_SECS` of battle time) and returns
+//!   `Event`s.
+//! - Output: read `World` fields for drawing, `World::info()` once for static data,
+//!   `World::visible_cells(side)` for fog of war.
+//!
+//! No I/O, no clocks, no floating point in anything that affects the outcome.
+
+mod command;
+pub mod data;
+mod event;
+mod info;
+pub mod map;
+mod perception;
+mod step;
+mod world;
+
+pub use command::{Command, CommandError};
+pub use data::{Era, LoadError, Rect, Scenario, TerrainKind, UnitClass, UnitType, UnitTypeId};
+pub use event::{EndReason, Event};
+pub use info::{BattleInfo, MapInfo, SideInfo, UnitInfo};
+pub use map::Map;
+pub use perception::{OwnUnit, Perception, SeenEnemy};
+pub use warcomputer::{Losses, MoraleState};
+pub use world::{
+    CHARGE_DISTANCE, Courier, Gone, MELEE_RANGE, Order, Phase, Side, SideId, TICK_SECS, Unit, UnitId, World,
+};
+
+// Make sure the exported TypeScript types include everything the front-end sends
+// and receives.
+#[cfg(all(test, feature = "ts"))]
+mod ts_export {
+    use ts_rs::TS;
+
+    #[test]
+    fn export_typescript() {
+        let cfg = ts_rs::Config::from_env();
+        super::Command::export_all(&cfg).unwrap();
+        super::Event::export_all(&cfg).unwrap();
+        super::BattleInfo::export_all(&cfg).unwrap();
+        super::Phase::export_all(&cfg).unwrap();
+    }
+}

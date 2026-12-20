@@ -1,0 +1,126 @@
+//! Static description of a battle for front-ends: the map, the sides and the
+//! order of battle. Sent once when a battle loads; per-tick state travels in a
+//! compact buffer built by the host.
+
+use serde::Serialize;
+
+use crate::data::{Rect, TerrainKind, UnitClass};
+use crate::world::{SideId, TICK_SECS, UnitId, World};
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct BattleInfo {
+    pub name: String,
+    pub description: String,
+    pub era: String,
+    pub tick_secs: f64,
+    pub max_ticks: u32,
+    /// An army quits the field when the share of its men in fighting units drops below this.
+    pub army_breaks_below: f64,
+    pub map: MapInfo,
+    pub sides: Vec<SideInfo>,
+    pub units: Vec<UnitInfo>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct MapInfo {
+    pub width: f64,
+    pub height: f64,
+    pub cell: f64,
+    pub cols: u32,
+    pub rows: u32,
+    /// Ground cover per cell, row-major; values index `terrain_kinds`.
+    pub terrain: Vec<u8>,
+    pub terrain_kinds: Vec<TerrainKind>,
+    /// Elevation in metres at grid corners, row-major, `(cols + 1) * (rows + 1)`.
+    pub heights: Vec<f32>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct SideInfo {
+    pub id: SideId,
+    pub name: String,
+    pub color: String,
+    pub deploy_zone: Rect,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct UnitInfo {
+    pub id: UnitId,
+    pub side: SideId,
+    pub name: String,
+    pub type_name: String,
+    pub class: UnitClass,
+    pub start_men: u32,
+    pub frontage: f64,
+    pub depth: f64,
+    /// Longest weapon range in metres; 0 for units without missile weapons.
+    pub range: f64,
+    /// Name of its missile weapon, if any.
+    pub weapon: Option<String>,
+    /// Missiles each man starts with; none when the supply is effectively unlimited.
+    pub ammo: Option<f64>,
+    /// Stands off at this range to shoot; 0 for troops that close to hand-to-hand.
+    pub engage_range: f64,
+    /// Shields and body armour, 0..1.
+    pub armor: f64,
+}
+
+impl World {
+    pub fn info(&self) -> BattleInfo {
+        let m = &self.map;
+        BattleInfo {
+            name: self.name.clone(),
+            description: self.description.clone(),
+            era: self.era.name.clone(),
+            tick_secs: TICK_SECS.to_f64(),
+            max_ticks: self.max_ticks,
+            army_breaks_below: self.era.army_breaks_below.to_f64(),
+            map: MapInfo {
+                width: m.width.to_f64(),
+                height: m.height.to_f64(),
+                cell: m.cell.to_f64(),
+                cols: m.cols,
+                rows: m.rows,
+                terrain: m.terrain.iter().map(|k| k.index() as u8).collect(),
+                terrain_kinds: TerrainKind::ALL.to_vec(),
+                heights: m.heights.iter().map(|h| h.to_f32()).collect(),
+            },
+            sides: self
+                .sides
+                .iter()
+                .map(|s| SideInfo {
+                    id: s.id,
+                    name: s.name.clone(),
+                    color: s.color.clone(),
+                    deploy_zone: s.deploy_zone,
+                })
+                .collect(),
+            units: self
+                .units
+                .iter()
+                .map(|u| {
+                    let t = self.era.unit_type(u.kind);
+                    UnitInfo {
+                        id: u.id,
+                        side: u.side,
+                        name: u.name.clone(),
+                        type_name: t.name.clone(),
+                        class: t.class,
+                        start_men: u.start_men,
+                        frontage: t.frontage.to_f64(),
+                        depth: t.depth.to_f64(),
+                        range: t.weapon.map_or(0.0, |w| self.era.weapon(w).max_range().to_f64()),
+                        weapon: t.weapon.map(|w| self.era.weapon(w).name.clone()),
+                        ammo: t.weapon.and_then(|w| self.era.weapon(w).ammo).map(|a| a.to_f64()),
+                        engage_range: t.engage_range.to_f64(),
+                        armor: t.armor.to_f64(),
+                    }
+                })
+                .collect(),
+        }
+    }
+}

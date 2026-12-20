@@ -1,0 +1,342 @@
+use std::sync::Arc;
+
+use cw_math::{Checksum, Fx, Rng, Vec2};
+use serde::{Deserialize, Serialize};
+use warcomputer::{Losses, MoraleState};
+
+use crate::data::{Era, LoadError, Rect, Scenario, UnitType, UnitTypeId};
+use crate::map::Map;
+
+/// Battle time per tick. The host decides how many ticks to run per real second.
+pub const TICK_SECS: Fx = Fx::ONE;
+/// Spotting is refreshed every this many ticks.
+pub const SPOT_EVERY: u32 = 3;
+/// Height of a standing man, used as the target height for line of sight.
+pub const TARGET_HEIGHT: Fx = Fx::from_int(2);
+/// Eye height of a mounted general.
+pub const GENERAL_EYE: Fx = Fx::from_int(3);
+/// How fast a general rides about the field, in m/s.
+pub const GENERAL_SPEED: Fx = Fx::from_int(4);
+/// Centre-to-centre distance at which two units are in contact.
+pub const MELEE_RANGE: Fx = Fx::from_int(40);
+/// Distance from the target at which charging troops break into a charge.
+pub const CHARGE_DISTANCE: Fx = Fx::from_int(150);
+/// A routing unit can't rally while a fighting enemy is this close.
+pub const ROUT_SAFE_DISTANCE: Fx = Fx::from_int(400);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct UnitId(pub u32);
+
+impl UnitId {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct SideId(pub u8);
+
+impl SideId {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    pub fn bit(self) -> u8 {
+        1 << self.0
+    }
+}
+
+/// What a unit is trying to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum Order {
+    /// Stand fast and fire at enemies in range.
+    Hold,
+    /// March to a point, then hold.
+    Move { to: Vec2 },
+    /// Close with an enemy unit: shooters to their engage range, cavalry to contact.
+    Attack { target: UnitId },
+}
+
+/// Why a unit left the battle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum Gone {
+    /// Too few men left to fight as a unit.
+    Shattered,
+    /// Routed off the map.
+    Fled,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Unit {
+    pub id: UnitId,
+    pub side: SideId,
+    pub name: String,
+    pub kind: UnitTypeId,
+    pub pos: Vec2,
+    /// Unit vector.
+    pub facing: Vec2,
+    pub men: u32,
+    pub start_men: u32,
+    pub morale: Fx,
+    pub state: MoraleState,
+    /// How often this unit has broken. Each rout lowers the morale it can recover to.
+    pub times_routed: u8,
+    pub gone: Option<Gone>,
+    pub order: Order,
+    pub losses: Losses,
+    /// Tick of the last casualty or shock suffered.
+    pub last_hit: Option<u32>,
+    /// Tick the unit last moved or turned (guns need time to unlimber).
+    pub still_since: u32,
+    pub moving: bool,
+    pub fire_target: Option<UnitId>,
+    pub melee_with: Option<UnitId>,
+    /// Bit per side that currently sees this unit (its own side always does).
+    pub spotted_by: u8,
+    /// Missiles left per man; `None` when the supply is effectively unlimited.
+    pub ammo: Option<Fx>,
+}
+
+impl Unit {
+    pub fn active(&self) -> bool {
+        self.gone.is_none()
+    }
+
+    /// In the battle and not running away.
+    pub fn fighting(&self) -> bool {
+        self.gone.is_none() && self.state != MoraleState::Routing
+    }
+
+    pub fn seen_by(&self, side: SideId) -> bool {
+        self.spotted_by & side.bit() != 0
+    }
+
+    /// Has thrown or shot everything it carried.
+    pub fn out_of_ammo(&self) -> bool {
+        self.ammo.is_some_and(|a| a <= Fx::ZERO)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Side {
+    pub id: SideId,
+    pub name: String,
+    pub color: String,
+    /// Where the army's general is. Orders ride out from here.
+    pub general: Vec2,
+    pub general_target: Option<Vec2>,
+    pub deploy_zone: Rect,
+    pub ready: bool,
+    /// The scenario's hint for how eagerly an AI should lead this army.
+    pub aggression: Option<Fx>,
+}
+
+/// A messenger carrying an order from the general to a unit.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Courier {
+    pub id: u32,
+    pub side: SideId,
+    pub unit: UnitId,
+    pub order: Order,
+    pub from: Vec2,
+    pub sent: u32,
+    pub arrives: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "phase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum Phase {
+    /// Placing troops and giving opening orders. Time is stopped.
+    Deployment,
+    Battle,
+    Ended {
+        winner: Option<SideId>,
+    },
+}
+
+/// The whole state of one battle. Deterministic: the same scenario, seed and
+/// commands always produce the same world, bit for bit, on every platform.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct World {
+    pub era: Arc<Era>,
+    pub map: Arc<Map>,
+    pub name: String,
+    pub description: String,
+    pub sides: Vec<Side>,
+    /// Indexed by `UnitId`. Units are never removed; see `Unit::gone`.
+    pub units: Vec<Unit>,
+    pub couriers: Vec<Courier>,
+    pub phase: Phase,
+    /// Battle ticks elapsed (seconds of battle time).
+    pub tick: u32,
+    pub max_ticks: u32,
+    pub(crate) next_courier: u32,
+    pub(crate) rng: Rng,
+}
+
+impl World {
+    pub fn from_ron(era_src: &str, scenario_src: &str, seed: u64) -> Result<World, LoadError> {
+        let era = Era::from_ron(era_src)?;
+        let scenario = Scenario::from_ron(scenario_src, &era)?;
+        Ok(World::new(era, scenario, seed))
+    }
+
+    pub fn new(era: Era, scenario: Scenario, seed: u64) -> World {
+        let mut map = scenario.map;
+        for (i, t) in era.terrain.iter().enumerate() {
+            map.obstruction[i] = t.obstruction;
+        }
+        let def = scenario.def;
+        let mut sides = Vec::new();
+        let mut units = Vec::new();
+        for (s, sd) in def.sides.iter().enumerate() {
+            let side = SideId(s as u8);
+            sides.push(Side {
+                id: side,
+                name: sd.name.clone(),
+                color: sd.color.clone(),
+                general: sd.general,
+                general_target: None,
+                deploy_zone: sd.deploy_zone,
+                ready: false,
+                aggression: sd.aggression,
+            });
+            for ud in &sd.units {
+                let kind = era.unit_type_id(&ud.kind).expect("validated by Scenario::compile");
+                let t = era.unit_type(kind);
+                units.push(Unit {
+                    id: UnitId(units.len() as u32),
+                    side,
+                    name: ud.name.clone(),
+                    kind,
+                    pos: ud.pos,
+                    facing: ud.facing.normalize_or_zero(),
+                    men: t.men,
+                    start_men: t.men,
+                    morale: t.morale,
+                    state: MoraleState::Steady,
+                    times_routed: 0,
+                    gone: None,
+                    order: Order::Hold,
+                    losses: Losses::default(),
+                    last_hit: None,
+                    still_since: 0,
+                    moving: false,
+                    fire_target: None,
+                    melee_with: None,
+                    spotted_by: side.bit(),
+                    ammo: t.weapon.and_then(|w| era.weapon(w).ammo),
+                });
+            }
+        }
+        let mut world = World {
+            era: Arc::new(era),
+            map: Arc::new(map),
+            name: def.name,
+            description: def.description,
+            sides,
+            units,
+            couriers: Vec::new(),
+            phase: Phase::Deployment,
+            tick: 0,
+            max_ticks: def.max_minutes.saturating_mul(60),
+            next_courier: 0,
+            rng: Rng::new(seed, 0),
+        };
+        world.update_spotting();
+        world
+    }
+
+    pub fn unit(&self, id: UnitId) -> &Unit {
+        &self.units[id.index()]
+    }
+
+    pub fn unit_type(&self, id: UnitId) -> &UnitType {
+        self.era.unit_type(self.units[id.index()].kind)
+    }
+
+    pub fn side(&self, id: SideId) -> &Side {
+        &self.sides[id.index()]
+    }
+
+    /// The highest morale `unit` can recover to: its type's morale, less a share for
+    /// every time it has routed.
+    pub fn morale_cap(&self, unit: UnitId) -> Fx {
+        let u = self.unit(unit);
+        let base = self.era.unit_type(u.kind).morale;
+        (base - base * self.era.rout_cap_loss * i64::from(u.times_routed)).max(Fx::ZERO)
+    }
+
+    /// Share of the side's starting men still in fighting units.
+    pub fn fighting_share(&self, side: SideId) -> Fx {
+        let (mut kept, mut start) = (0i64, 0i64);
+        for u in self.units.iter().filter(|u| u.side == side) {
+            start += i64::from(u.start_men);
+            if u.fighting() {
+                kept += i64::from(u.men);
+            }
+        }
+        Fx::from_int(kept) / start.max(1)
+    }
+
+    pub fn elevation(&self, p: Vec2) -> Fx {
+        self.map.height_at(p)
+    }
+
+    /// Couriers still on their way to `unit`.
+    pub fn pending_orders(&self, unit: UnitId) -> impl Iterator<Item = &Courier> {
+        self.couriers.iter().filter(move |c| c.unit == unit)
+    }
+
+    /// Where a courier is now, between the general and its unit.
+    pub fn courier_pos(&self, c: &Courier) -> Vec2 {
+        let span = c.arrives.saturating_sub(c.sent).max(1);
+        let t = Fx::from_int(i64::from(self.tick.saturating_sub(c.sent))) / i64::from(span);
+        c.from.lerp(self.unit(c.unit).pos, t.clamp01())
+    }
+
+    /// Fingerprint of the whole battle state. Lockstep multiplayer peers compare
+    /// these to detect a desync.
+    pub fn checksum(&self) -> u64 {
+        let mut h = Checksum::default();
+        h.write_u64(u64::from(self.tick));
+        h.write_u64(match self.phase {
+            Phase::Deployment => 0,
+            Phase::Battle => 1,
+            Phase::Ended { winner } => 2 + winner.map_or(0, |s| u64::from(s.0) + 1),
+        });
+        for s in &self.sides {
+            h.write_vec2(s.general);
+        }
+        for u in &self.units {
+            h.write_vec2(u.pos);
+            h.write_vec2(u.facing);
+            h.write_u64(u64::from(u.men));
+            h.write_fx(u.morale);
+            h.write_u64(u.state as u64);
+            h.write_u64(u64::from(u.times_routed));
+            h.write_u64(u.gone.map_or(0, |g| g as u64 + 1));
+            match u.order {
+                Order::Hold => h.write_u64(0),
+                Order::Move { to } => h.write_vec2(to),
+                Order::Attack { target } => h.write_u64(u64::from(target.0) | 1 << 40),
+            }
+            h.write_u64(u64::from(u.spotted_by));
+            h.write_fx(u.ammo.unwrap_or(Fx::from_int(-1)));
+        }
+        for c in &self.couriers {
+            h.write_u64(u64::from(c.unit.0));
+            h.write_u64(u64::from(c.arrives));
+        }
+        h.write_u64(self.rng.fingerprint());
+        h.finish()
+    }
+}

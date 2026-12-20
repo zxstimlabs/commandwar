@@ -1,0 +1,786 @@
+//! One tick of battle. Everything is computed from the state at the start of the
+//! tick and applied together afterwards, so the order units are processed in never
+//! changes the outcome. All randomness is drawn in unit-id order from the world's
+//! own generator.
+
+use cw_math::{Fx, Vec2};
+use warcomputer::{
+    Aspect, ChargeInput, Combatant, FireInput, MoraleState, RecoveryInput, ShockInput, casualty_shock, charge_shock,
+    discipline_factor, morale_state, recover, resolve_fire, resolve_melee, resolve_pursuit, split_hits,
+};
+
+use crate::data::UnitClass;
+use crate::event::{EndReason, Event};
+use crate::world::{
+    GENERAL_EYE, GENERAL_SPEED, Gone, MELEE_RANGE, Order, Phase, ROUT_SAFE_DISTANCE, SPOT_EVERY, SideId, TARGET_HEIGHT,
+    TICK_SECS, UnitId, World,
+};
+
+/// What a unit means to do this tick.
+#[derive(Clone, Copy, Debug)]
+struct Intent {
+    /// Position at the end of the tick.
+    dest: Vec2,
+    /// Direction it wants to face.
+    face: Option<Vec2>,
+    /// Moving or wheeling: can't fire, and guns must set up again.
+    busy: bool,
+    /// Running away: turns instantly and ignores facing.
+    fleeing: bool,
+}
+
+impl Intent {
+    fn stay(pos: Vec2, face: Option<Vec2>) -> Intent {
+        Intent { dest: pos, face, busy: false, fleeing: false }
+    }
+}
+
+/// A blow landing on a unit this tick.
+#[derive(Clone, Copy, Debug)]
+struct Hit {
+    target: usize,
+    casualties: u32,
+    captured: u32,
+    weapon_shock: Fx,
+    aspect: Aspect,
+    attacker_elevation: Fx,
+    /// Extra morale damage not tied to casualties (a charge striking home).
+    direct_shock: Fx,
+}
+
+/// cos(45°): a unit must face within 45° of its march direction before it steps off.
+const MARCH_ALIGNED: Fx = Fx::from_raw(3_037_000_500);
+/// Routing troops run this much faster than they march.
+const ROUT_SPEED: Fx = Fx::ratio(13, 10);
+/// Uphill slows units: speed × (1 − grade × this), at most −60 %.
+const CLIMB_PENALTY: Fx = Fx::from_int(4);
+const HALF_PI: Fx = Fx::from_raw(6_746_518_852);
+/// How far off the straight line a blocked unit edges round an obstacle (45°).
+const OBLIQUE: Fx = Fx::from_raw(3_373_259_426);
+/// Infantry gives up chasing a routing target that gets this far ahead.
+const PURSUIT_GIVE_UP: Fx = Fx::from_int(100);
+/// A march order counts as done within this distance of its goal.
+const ARRIVED: Fx = Fx::from_int(5);
+
+impl World {
+    /// Advances the battle by one tick (`TICK_SECS` of battle time). Does nothing
+    /// before the battle starts or after it ends.
+    pub fn step(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
+        if self.phase != Phase::Battle {
+            return events;
+        }
+        self.tick += 1;
+        self.deliver_couriers(&mut events);
+        self.move_generals();
+        if self.tick.is_multiple_of(SPOT_EVERY) {
+            self.update_spotting();
+        }
+        let intents: Vec<Intent> = (0..self.units.len()).map(|i| self.plan(i)).collect();
+        let mut hits = Vec::new();
+        self.resolve_fire(&intents, &mut hits);
+        self.resolve_contact(&mut hits, &mut events);
+        self.apply_moves(&intents, &mut events);
+        self.apply_hits(&hits);
+        self.update_morale(&mut events);
+        self.check_end(&mut events);
+        events
+    }
+
+    fn deliver_couriers(&mut self, events: &mut Vec<Event>) {
+        let tick = self.tick;
+        let (arrived, riding): (Vec<_>, Vec<_>) = self.couriers.drain(..).partition(|c| c.arrives <= tick);
+        self.couriers = riding;
+        for c in arrived {
+            let target_gone = matches!(c.order, Order::Attack { target } if !self.units[target.index()].active());
+            let u = &mut self.units[c.unit.index()];
+            match u {
+                u if u.fighting() && !target_gone => {
+                    u.order = c.order;
+                    events.push(Event::OrderReceived { side: c.side, unit: c.unit });
+                }
+                _ => events.push(Event::OrderLost { side: c.side, unit: c.unit }),
+            }
+        }
+    }
+
+    fn move_generals(&mut self) {
+        for s in &mut self.sides {
+            if let Some(to) = s.general_target {
+                s.general = s.general.move_towards(to, GENERAL_SPEED * TICK_SECS);
+                if s.general == to {
+                    s.general_target = None;
+                }
+            }
+        }
+    }
+
+    /// Recomputes which units each side can see, from every unit and general,
+    /// taking hills, woods, towns and concealment into account.
+    pub fn update_spotting(&mut self) {
+        let n = self.units.len();
+        let mut spotted: Vec<u8> = self.units.iter().map(|u| u.side.bit()).collect();
+        for side in &self.sides {
+            let mut observers: Vec<(Vec2, Fx, Fx)> = vec![(side.general, GENERAL_EYE, self.era.general_sight)];
+            for u in self.units.iter().filter(|u| u.side == side.id && u.active()) {
+                let t = self.era.unit_type(u.kind);
+                observers.push((u.pos, t.eye_height, t.sight));
+            }
+            for (j, target) in self.units.iter().enumerate().take(n) {
+                if target.side == side.id || !target.active() {
+                    continue;
+                }
+                let in_contact = target.melee_with.is_some_and(|m| self.units[m.index()].side == side.id);
+                let conceal = self.era.terrain(self.map.terrain_at(target.pos)).conceal;
+                let seen = in_contact
+                    || observers.iter().any(|&(pos, eye, sight)| {
+                        let range = sight * conceal;
+                        pos.distance_sq(target.pos) <= range * range
+                            && self.map.line_of_sight(pos, eye, target.pos, TARGET_HEIGHT)
+                    });
+                if seen {
+                    spotted[j] |= side.id.bit();
+                }
+            }
+        }
+        for (u, bits) in self.units.iter_mut().zip(spotted) {
+            u.spotted_by = bits;
+        }
+    }
+
+    /// Map cells `side` can currently see, one byte per cell. For drawing fog of war.
+    pub fn visible_cells(&self, side: SideId) -> Vec<u8> {
+        let s = self.side(side);
+        let mut observers = vec![(s.general, GENERAL_EYE, self.era.general_sight)];
+        for u in self.units.iter().filter(|u| u.side == side && u.active()) {
+            let t = self.era.unit_type(u.kind);
+            observers.push((u.pos, t.eye_height, t.sight));
+        }
+        self.map.viewshed(&observers, TARGET_HEIGHT)
+    }
+
+    fn nearest_enemy(&self, i: usize, filter: impl Fn(usize) -> bool) -> Option<(usize, Fx)> {
+        let u = &self.units[i];
+        let mut best: Option<(usize, Fx)> = None;
+        for (j, e) in self.units.iter().enumerate() {
+            if e.side == u.side || !e.active() || !filter(j) {
+                continue;
+            }
+            let d = u.pos.distance_sq(e.pos);
+            if best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((j, d));
+            }
+        }
+        best.map(|(j, d)| (j, d.sqrt()))
+    }
+
+    fn plan(&self, i: usize) -> Intent {
+        let u = &self.units[i];
+        if !u.active() {
+            return Intent::stay(u.pos, None);
+        }
+        let t = self.era.unit_type(u.kind);
+        if u.state == MoraleState::Routing {
+            return self.plan_rout(i);
+        }
+        if let Some(m) = u.melee_with {
+            return Intent::stay(u.pos, Some(self.units[m.index()].pos - u.pos));
+        }
+        match u.order {
+            Order::Hold => Intent::stay(u.pos, self.auto_face(i)),
+            Order::Move { to } => {
+                if !u.state.will_advance() && self.toward_enemy(i, to) {
+                    return Intent::stay(u.pos, self.auto_face(i));
+                }
+                self.plan_march(i, to, t.speed, None)
+            }
+            Order::Attack { target } => {
+                let tgt = &self.units[target.index()];
+                if !tgt.active() {
+                    return Intent::stay(u.pos, self.auto_face(i));
+                }
+                let to_target = tgt.pos - u.pos;
+                let dist = to_target.length();
+                if !u.state.will_advance() {
+                    return Intent::stay(u.pos, Some(to_target));
+                }
+                let engage = self.engage_range(i);
+                let stand_off = if engage > Fx::ZERO { engage } else { MELEE_RANGE };
+                if dist <= stand_off {
+                    return Intent::stay(u.pos, Some(to_target));
+                }
+                let speed = match t.charge_speed {
+                    Some(c) if engage.is_zero() && dist <= t.charge_distance() => c,
+                    _ => t.speed,
+                };
+                let dest = tgt.pos - to_target.normalize_or_zero() * (stand_off - Fx::from_int(5));
+                self.plan_march(i, dest, speed, Some(target.index()))
+            }
+        }
+    }
+
+    /// How far off unit `i` stands to fight its target: its type's engage range, or
+    /// zero (hand to hand) once its missiles are spent.
+    fn engage_range(&self, i: usize) -> Fx {
+        let u = &self.units[i];
+        if u.out_of_ammo() { Fx::ZERO } else { self.era.unit_type(u.kind).engage_range }
+    }
+
+    /// Whether marching to `to` brings unit `i` closer to the nearest enemy.
+    fn toward_enemy(&self, i: usize, to: Vec2) -> bool {
+        let u = &self.units[i];
+        match self.nearest_enemy(i, |j| self.units[j].fighting()) {
+            Some((j, _)) => (to - u.pos).dot(self.units[j].pos - u.pos) > Fx::ZERO,
+            None => true,
+        }
+    }
+
+    /// Wheel towards the nearest visible enemy in weapon range if none is in front.
+    fn auto_face(&self, i: usize) -> Option<Vec2> {
+        let u = &self.units[i];
+        let w = self.era.unit_type(u.kind).weapon?;
+        if u.out_of_ammo() {
+            return None;
+        }
+        let range = self.era.weapon(w).max_range();
+        let in_front = |j: usize| Aspect::of(u.pos, u.facing, self.units[j].pos) == Aspect::Front;
+        let visible = |j: usize| self.units[j].fighting() && self.units[j].seen_by(u.side);
+        let (j, dist) = self.nearest_enemy(i, visible)?;
+        if dist > range || in_front(j) {
+            return None;
+        }
+        Some(self.units[j].pos - u.pos)
+    }
+
+    /// March towards `to`. `target` is the unit being attacked, which may be
+    /// approached; any other unit in the way halts the march.
+    fn plan_march(&self, i: usize, to: Vec2, speed: Fx, target: Option<usize>) -> Intent {
+        let u = &self.units[i];
+        let dir = (to - u.pos).normalize_or_zero();
+        if dir == Vec2::ZERO {
+            return Intent::stay(u.pos, None);
+        }
+        if u.facing.dot(dir) < MARCH_ALIGNED {
+            // Wheel before stepping off.
+            return Intent { dest: u.pos, face: Some(dir), busy: true, fleeing: false };
+        }
+        // Straight on if the way is clear, else edge around whoever is in the way.
+        let dist = u.pos.distance(to);
+        for heading in [dir, rotate(dir, OBLIQUE), rotate(dir, -OBLIQUE)] {
+            let goal = if heading == dir { to } else { u.pos + heading * dist };
+            let dest = self.step_towards(u.pos, goal, speed);
+            if !self.blocked(i, dest, target) {
+                return Intent { dest, face: Some(dir), busy: true, fleeing: false };
+            }
+        }
+        Intent::stay(u.pos, None)
+    }
+
+    /// Whether stepping to `dest` would push unit `i` into another formed unit:
+    /// through a friend, or past an enemy's front rank. Routing troops ignore this.
+    fn blocked(&self, i: usize, dest: Vec2, target: Option<usize>) -> bool {
+        let u = &self.units[i];
+        let width = self.era.unit_type(u.kind).frontage;
+        self.units.iter().enumerate().any(|(j, o)| {
+            if j == i || Some(j) == target || !o.fighting() {
+                return false;
+            }
+            let min = if o.side == u.side {
+                ((width + self.era.unit_type(o.kind).frontage) / 4).max(MELEE_RANGE)
+            } else {
+                MELEE_RANGE - Fx::from_int(5)
+            };
+            let after = dest.distance_sq(o.pos);
+            after < min * min && after < u.pos.distance_sq(o.pos)
+        })
+    }
+
+    /// Where a unit marching at `speed` from `from` towards `to` gets this tick,
+    /// slowed by the ground and by climbing.
+    fn step_towards(&self, from: Vec2, to: Vec2, speed: Fx) -> Vec2 {
+        let ground = self.era.terrain(self.map.terrain_at(from)).move_mult;
+        let base = speed * ground * TICK_SECS;
+        let probe = from.move_towards(to, base);
+        let run = from.distance(probe);
+        let climb = self.map.height_at(probe) - self.map.height_at(from);
+        let mut step = base;
+        if climb > Fx::ZERO && run > Fx::ZERO {
+            let penalty = (climb / run * CLIMB_PENALTY).min(Fx::ratio(6, 10));
+            step = base * (Fx::ONE - penalty);
+        }
+        from.move_towards(to, step)
+    }
+
+    fn plan_rout(&self, i: usize) -> Intent {
+        let u = &self.units[i];
+        let t = self.era.unit_type(u.kind);
+        let home = self.sides[u.side.index()].deploy_zone.center();
+        let mut dir = (home - u.pos).normalize_or_zero();
+        if let Some((j, dist)) = self.nearest_enemy(i, |j| self.units[j].fighting())
+            && dist < ROUT_SAFE_DISTANCE * 2
+        {
+            dir = (dir + (u.pos - self.units[j].pos).normalize_or_zero()).normalize_or_zero();
+        }
+        if dir == Vec2::ZERO || (home.distance(u.pos) < Fx::from_int(50) && !self.enemy_near(i)) {
+            return Intent { dest: u.pos, face: None, busy: true, fleeing: true };
+        }
+        let speed = t.charge_speed.unwrap_or(t.speed).max(t.speed * ROUT_SPEED);
+        let ground = self.era.terrain(self.map.terrain_at(u.pos)).move_mult;
+        let dest = u.pos + dir * (speed * ground * TICK_SECS);
+        Intent { dest, face: Some(dir), busy: true, fleeing: true }
+    }
+
+    fn enemy_near(&self, i: usize) -> bool {
+        self.nearest_enemy(i, |j| self.units[j].fighting()).is_some_and(|(_, d)| d < ROUT_SAFE_DISTANCE)
+    }
+
+    fn resolve_fire(&mut self, intents: &[Intent], hits: &mut Vec<Hit>) {
+        let rules = &self.era.combat;
+        let mut targets = vec![None; self.units.len()];
+        let mut spent = vec![Fx::ZERO; self.units.len()];
+        for i in 0..self.units.len() {
+            let u = &self.units[i];
+            if !u.fighting() || u.melee_with.is_some() || u.out_of_ammo() {
+                continue;
+            }
+            let t = self.era.unit_type(u.kind);
+            let Some(wid) = t.weapon else { continue };
+            let weapon = self.era.weapon(wid);
+            // Javelins and pila are thrown on the run; everything else needs to halt.
+            if !weapon.on_the_move
+                && (intents[i].busy || Fx::from_int(i64::from(self.tick - u.still_since)) < t.setup_secs)
+            {
+                continue;
+            }
+            let range = weapon.max_range();
+            let can_hit = |j: usize| {
+                let e = &self.units[j];
+                e.side != u.side
+                    && e.active()
+                    && e.seen_by(u.side)
+                    && u.pos.distance_sq(e.pos) <= range * range
+                    && Aspect::of(u.pos, u.facing, e.pos) == Aspect::Front
+            };
+            let preferred = match u.order {
+                Order::Attack { target } if can_hit(target.index()) => Some(target.index()),
+                _ => u.fire_target.map(|t| t.index()).filter(|&j| can_hit(j)),
+            };
+            let Some(j) = preferred.or_else(|| self.nearest_enemy(i, can_hit).map(|(j, _)| j)) else {
+                continue;
+            };
+            let e = &self.units[j];
+            let input = FireInput {
+                weapon,
+                men: u.men,
+                range: u.pos.distance(e.pos),
+                seconds: TICK_SECS,
+                effectiveness: u.state.effectiveness(),
+                height_diff: self.map.height_at(u.pos) - self.map.height_at(e.pos),
+                target_cover: self.era.terrain(self.map.terrain_at(e.pos)).cover,
+                target_armor: self.era.unit_type(e.kind).armor,
+                target_density: self.era.unit_type(e.kind).density,
+            };
+            targets[i] = Some(UnitId(j as u32));
+            spent[i] = weapon.rate_per_min * TICK_SECS / 60;
+            let casualties = resolve_fire(&input, rules, &mut self.rng);
+            if casualties > 0 {
+                hits.push(Hit {
+                    target: j,
+                    casualties,
+                    captured: 0,
+                    weapon_shock: weapon.shock,
+                    aspect: Aspect::of(e.pos, e.facing, u.pos),
+                    attacker_elevation: self.map.height_at(u.pos),
+                    direct_shock: Fx::ZERO,
+                });
+            }
+        }
+        for ((u, t), used) in self.units.iter_mut().zip(targets).zip(spent) {
+            u.fire_target = t;
+            if let Some(a) = &mut u.ammo {
+                *a = (*a - used).max(Fx::ZERO);
+            }
+        }
+    }
+
+    /// Charges, melee and pursuit.
+    fn resolve_contact(&mut self, hits: &mut Vec<Hit>, events: &mut Vec<Event>) {
+        let rules = self.era.combat.clone();
+        let n = self.units.len();
+
+        // Break off melees that no longer hold.
+        for i in 0..n {
+            if let Some(m) = self.units[i].melee_with {
+                let (u, o) = (&self.units[i], &self.units[m.index()]);
+                if !u.fighting() || !o.fighting() || u.pos.distance(o.pos) > MELEE_RANGE * 3 / 2 {
+                    self.units[i].melee_with = None;
+                }
+            }
+        }
+
+        // New contacts from units closing in, and pursuit of routing targets.
+        for i in 0..n {
+            let u = &self.units[i];
+            let Order::Attack { target } = u.order else { continue };
+            let t = self.era.unit_type(u.kind);
+            if !u.fighting() || self.engage_range(i) > Fx::ZERO || u.melee_with.is_some() {
+                continue;
+            }
+            let j = target.index();
+            let e = &self.units[j];
+            if !e.active() || u.pos.distance(e.pos) > MELEE_RANGE {
+                continue;
+            }
+            if e.state == MoraleState::Routing {
+                let captured = resolve_pursuit(u.men, t.pursuit, e.men, TICK_SECS, &rules, &mut self.rng);
+                if captured > 0 {
+                    hits.push(Hit {
+                        target: j,
+                        casualties: 0,
+                        captured,
+                        weapon_shock: Fx::ZERO,
+                        aspect: Aspect::Rear,
+                        attacker_elevation: self.map.height_at(u.pos),
+                        direct_shock: Fx::ZERO,
+                    });
+                }
+                continue;
+            }
+            let aspect = Aspect::of(e.pos, e.facing, u.pos);
+            let height_diff = self.map.height_at(u.pos) - self.map.height_at(e.pos);
+            if u.moving && t.charge_impact > Fx::ZERO {
+                let shock = charge_shock(
+                    &ChargeInput {
+                        impact: t.charge_impact,
+                        effectiveness: u.state.effectiveness(),
+                        height_diff,
+                        struck_on: aspect,
+                        defender_discipline: self.era.unit_type(e.kind).discipline,
+                    },
+                    &rules,
+                );
+                hits.push(Hit {
+                    target: j,
+                    casualties: 0,
+                    captured: 0,
+                    weapon_shock: Fx::ZERO,
+                    aspect,
+                    attacker_elevation: self.map.height_at(u.pos),
+                    direct_shock: shock,
+                });
+                events.push(Event::Charge { side: u.side, unit: u.id, target });
+            }
+            let id = u.id;
+            self.units[i].melee_with = Some(target);
+            if self.units[j].melee_with.is_none() {
+                self.units[j].melee_with = Some(id);
+            }
+        }
+
+        // Anyone who comes to hand-to-hand range of an enemy fights it, ordered to
+        // or not. Skirmishers stand off and are only caught by enemies closing in.
+        for i in 0..n {
+            let u = &self.units[i];
+            if !u.fighting() || u.melee_with.is_some() || self.engage_range(i) > Fx::ZERO {
+                continue;
+            }
+            let reach = |j: usize| {
+                self.units[j].fighting() && u.pos.distance_sq(self.units[j].pos) <= MELEE_RANGE * MELEE_RANGE
+            };
+            if let Some((j, _)) = self.nearest_enemy(i, reach) {
+                let (id, other) = (u.id, self.units[j].id);
+                self.units[i].melee_with = Some(other);
+                if self.units[j].melee_with.is_none() {
+                    self.units[j].melee_with = Some(id);
+                }
+            }
+        }
+
+        // Fight every engaged pair once.
+        for i in 0..n {
+            let Some(m) = self.units[i].melee_with else { continue };
+            let j = m.index();
+            if self.units[j].melee_with == Some(self.units[i].id) && j < i {
+                continue; // fought when visiting j
+            }
+            let combatant = |a: usize, b: usize| {
+                let (u, o) = (&self.units[a], &self.units[b]);
+                Combatant {
+                    men: u.men,
+                    melee: self.era.unit_type(u.kind).melee,
+                    effectiveness: u.state.effectiveness(),
+                    elevation: self.map.height_at(u.pos),
+                    struck_on: Aspect::of(u.pos, u.facing, o.pos),
+                    cover: self.era.terrain(self.map.terrain_at(u.pos)).cover,
+                    armor: self.era.unit_type(u.kind).armor,
+                }
+            };
+            let (a, b) = (combatant(i, j), combatant(j, i));
+            let (on_a, on_b) = resolve_melee(&a, &b, TICK_SECS, &rules, &mut self.rng);
+            for (target, casualties, struck, attacker) in [(i, on_a, a, b), (j, on_b, b, a)] {
+                if casualties > 0 {
+                    hits.push(Hit {
+                        target,
+                        casualties,
+                        captured: 0,
+                        weapon_shock: rules.melee_shock,
+                        aspect: struck.struck_on,
+                        attacker_elevation: attacker.elevation,
+                        direct_shock: Fx::ZERO,
+                    });
+                }
+            }
+        }
+    }
+
+    fn apply_moves(&mut self, intents: &[Intent], events: &mut Vec<Event>) {
+        let bounds = self.map.bounds();
+        for (i, it) in intents.iter().enumerate() {
+            let tick = self.tick;
+            let turn_secs = self.era.unit_type(self.units[i].kind).turn_secs;
+            let u = &mut self.units[i];
+            if !u.active() {
+                continue;
+            }
+            if let Some(face) = it.face {
+                let before = u.facing;
+                u.facing = if it.fleeing {
+                    face.normalize_or_zero()
+                } else {
+                    turn_towards(u.facing, face, HALF_PI / turn_secs * TICK_SECS)
+                };
+                if u.facing != before {
+                    u.still_since = tick;
+                }
+            }
+            u.moving = it.dest != u.pos;
+            if it.busy {
+                u.still_since = tick;
+            }
+            if it.fleeing && !bounds.contains(it.dest) {
+                u.gone = Some(Gone::Fled);
+                u.melee_with = None;
+                events.push(Event::UnitLost { side: u.side, unit: u.id, reason: Gone::Fled });
+                continue;
+            }
+            u.pos = bounds.clamp(it.dest);
+            // Arrived (or as close as it can get): stand fast.
+            if let Order::Move { to } = u.order
+                && u.pos.distance_sq(to) <= ARRIVED * ARRIVED
+            {
+                u.order = Order::Hold;
+            }
+        }
+    }
+
+    fn apply_hits(&mut self, hits: &[Hit]) {
+        let rules = self.era.combat.clone();
+        let mut order: Vec<usize> = (0..hits.len()).collect();
+        order.sort_by_key(|&k| hits[k].target); // stable: keeps insertion order per target
+        let men_at_start: Vec<u32> = self.units.iter().map(|u| u.men).collect();
+        for k in order {
+            let h = hits[k];
+            let supported = self.supported(h.target);
+            let u = &self.units[h.target];
+            if !u.active() {
+                continue;
+            }
+            let discipline = self.era.unit_type(u.kind).discipline;
+            let height_advantage = self.map.height_at(u.pos) - h.attacker_elevation;
+            let mut losses = split_hits(h.casualties.min(u.men), &rules, &mut self.rng);
+            let caught = h.captured.min(u.men - losses.total());
+            let slain =
+                self.rng.round_stochastic(Fx::from_int(i64::from(caught)) * rules.pursuit_killed_ratio).min(caught);
+            losses.killed += slain;
+            losses.captured = caught - slain;
+            let shock = casualty_shock(
+                &ShockInput {
+                    losses: losses.total(),
+                    men_before: men_at_start[h.target],
+                    weapon_shock: if h.captured > 0 { Fx::ONE } else { h.weapon_shock },
+                    aspect: h.aspect,
+                    supported,
+                    height_advantage,
+                    discipline,
+                },
+                &rules,
+            ) + if supported {
+                h.direct_shock * (Fx::ONE - rules.morale.support_reduction)
+            } else {
+                h.direct_shock
+            };
+            let tick = self.tick;
+            let u = &mut self.units[h.target];
+            u.men -= losses.total();
+            u.losses.add(losses);
+            u.morale = (u.morale - shock).max(Fx::ZERO);
+            u.last_hit = Some(tick);
+        }
+    }
+
+    /// A friendly fighting unit stands close by.
+    fn supported(&self, i: usize) -> bool {
+        let u = &self.units[i];
+        let r = self.era.combat.morale.support_radius;
+        self.units.iter().any(|o| o.id != u.id && o.side == u.side && o.fighting() && o.pos.distance_sq(u.pos) <= r * r)
+    }
+
+    fn update_morale(&mut self, events: &mut Vec<Event>) {
+        let rules = self.era.combat.morale.clone();
+        let tick = self.tick;
+        let mut newly_routed = Vec::new();
+        for i in 0..self.units.len() {
+            if !self.units[i].active() {
+                continue;
+            }
+            let enemy_near = self.enemy_near(i);
+            let u = &self.units[i];
+            let general = self.sides[u.side.index()].general;
+            let cap = self.morale_cap(u.id);
+            let input = RecoveryInput {
+                seconds: TICK_SECS,
+                under_fire: u.last_hit.is_some_and(|h| Fx::from_int(i64::from(tick - h)) < rules.calm_after_secs),
+                enemy_near,
+                routing: u.state == MoraleState::Routing,
+                leader_near: u.pos.distance_sq(general) <= rules.leader_radius * rules.leader_radius,
+                cap,
+            };
+            let morale = recover(u.morale, &input, &rules);
+            let state = morale_state(morale, u.state == MoraleState::Routing, &rules);
+            let shattered = u.men * 5 < u.start_men;
+            let u = &mut self.units[i];
+            u.morale = morale;
+            if state != u.state {
+                events.push(Event::MoraleChanged { side: u.side, unit: u.id, from: u.state, to: state });
+                if state == MoraleState::Routing {
+                    newly_routed.push(i);
+                    u.times_routed = u.times_routed.saturating_add(1);
+                    u.melee_with = None;
+                    u.fire_target = None;
+                }
+                if state == MoraleState::Routing || u.state == MoraleState::Routing {
+                    u.order = Order::Hold;
+                }
+                u.state = state;
+            }
+            if shattered {
+                u.gone = Some(Gone::Shattered);
+                u.melee_with = None;
+                events.push(Event::UnitLost { side: u.side, unit: u.id, reason: Gone::Shattered });
+            }
+        }
+
+        // A rout is contagious.
+        for &r in &newly_routed {
+            let (side, pos) = (self.units[r].side, self.units[r].pos);
+            let radius = rules.support_radius;
+            for i in 0..self.units.len() {
+                let discipline = self.era.unit_type(self.units[i].kind).discipline;
+                let o = &mut self.units[i];
+                if o.side == side && o.fighting() && i != r && o.pos.distance_sq(pos) <= radius * radius {
+                    o.morale = (o.morale - rules.rout_contagion * discipline_factor(discipline)).max(Fx::ZERO);
+                }
+            }
+        }
+
+        // Drop links to units that are gone or broken.
+        for i in 0..self.units.len() {
+            let u = &self.units[i];
+            let melee_over = u.melee_with.is_some_and(|m| !self.units[m.index()].fighting());
+            let target_gone = match u.order {
+                Order::Attack { target } => {
+                    let e = &self.units[target.index()];
+                    let infantry = self.era.unit_type(u.kind).class == UnitClass::Infantry;
+                    // Formed infantry can't catch running men; it halts rather than chase.
+                    !e.active()
+                        || (infantry && e.state == MoraleState::Routing && u.pos.distance(e.pos) > PURSUIT_GIVE_UP)
+                }
+                _ => false,
+            };
+            if melee_over {
+                self.units[i].melee_with = None;
+            }
+            if target_gone {
+                self.units[i].order = Order::Hold;
+            }
+        }
+    }
+
+    fn check_end(&mut self, events: &mut Vec<Event>) {
+        let threshold = self.era.army_breaks_below;
+        let fighting: Vec<bool> = self
+            .sides
+            .iter()
+            .map(|s| {
+                self.units.iter().any(|u| u.side == s.id && u.fighting()) && self.fighting_share(s.id) >= threshold
+            })
+            .collect();
+        let (winner, reason) = if fighting.iter().any(|f| !f) {
+            let standing: Vec<SideId> = self.sides.iter().filter(|s| fighting[s.id.index()]).map(|s| s.id).collect();
+            (if standing.len() == 1 { Some(standing[0]) } else { None }, EndReason::ArmyBroken)
+        } else if self.tick >= self.max_ticks {
+            (self.leader_on_points(), EndReason::TimeUp)
+        } else {
+            return;
+        };
+        self.phase = Phase::Ended { winner };
+        events.push(Event::BattleEnded { winner, reason });
+    }
+
+    /// On time-out, the side keeping the largest share of its men in fighting units
+    /// wins, unless the top two are within five points.
+    fn leader_on_points(&self) -> Option<SideId> {
+        let mut scores: Vec<(Fx, SideId)> = self.sides.iter().map(|s| (self.fighting_share(s.id), s.id)).collect();
+        scores.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        if scores.len() > 1 && scores[0].0 - scores[1].0 < Fx::ratio(5, 100) { None } else { Some(scores[0].1) }
+    }
+}
+
+/// Rotates a unit vector by `angle` radians (small angles; Taylor series).
+fn rotate(v: Vec2, angle: Fx) -> Vec2 {
+    let a2 = angle * angle;
+    let cos = Fx::ONE - a2 / 2 + a2 * a2 / 24;
+    let sin = angle - a2 * angle / 6 + a2 * a2 * angle / 120;
+    Vec2::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos)
+}
+
+/// Rotates `facing` towards `goal` by at most `max_angle` radians. Pure fixed-point
+/// (Taylor series), so it is identical on every platform.
+fn turn_towards(facing: Vec2, goal: Vec2, max_angle: Fx) -> Vec2 {
+    let goal = goal.normalize_or_zero();
+    if goal == Vec2::ZERO {
+        return facing;
+    }
+    let a = max_angle.min(HALF_PI);
+    let a2 = a * a;
+    let cos = Fx::ONE - a2 / 2 + a2 * a2 / 24;
+    let sin = a - a2 * a / 6 + a2 * a2 * a / 120;
+    if facing.dot(goal) >= cos {
+        return goal;
+    }
+    let s = if facing.cross(goal) >= Fx::ZERO { sin } else { -sin };
+    Vec2::new(facing.x * cos - facing.y * s, facing.x * s + facing.y * cos).normalize_or_zero()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turning_is_gradual_and_lands_on_goal() {
+        let north = Vec2::from_int(0, -1);
+        let east = Vec2::from_int(1, 0);
+        let step = HALF_PI / 10; // 9° per tick
+        let mut f = north;
+        let mut ticks = 0;
+        while f != east {
+            f = turn_towards(f, east, step);
+            ticks += 1;
+            assert!(ticks <= 11, "never reached the goal");
+        }
+        assert!(ticks >= 10);
+        // Turning clockwise on screen (y down): north → east passes through north-east.
+        let half = turn_towards(north, east, HALF_PI / 2);
+        assert!(half.x > Fx::ZERO && half.y < Fx::ZERO);
+    }
+}

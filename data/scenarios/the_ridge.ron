@@ -1,0 +1,75 @@
+// A long ridge crosses the field close to the Red Army's lines. Red can hide its
+// infantry on the reverse slope; Blue must find it, and has a knoll on its right
+// for its guns, a wood on its left and a village in the centre.
+//
+// Map coordinates in metres: x grows east, y grows south. Facing (0, -1) is north.
+(
+    name: "The Ridge",
+    description: "Red holds a ridge and can hide behind it. Find them, then break them.",
+    era: "napoleonic",
+    max_minutes: 180,
+
+    map: (
+        width: 4000,
+        height: 3000,
+        cell: 50,
+        base_elevation: 40,
+        relief: [
+            Ridge(from: (x: 300, y: 1220), to: (x: 3700, y: 1100), width: 500, height: 35),
+            Hill(center: (x: 3100, y: 2050), radius: 450, height: 25),
+            Hill(center: (x: 900, y: 550), radius: 500, height: 18),
+            // A hollow with a marshy stream bottom.
+            Hill(center: (x: 3350, y: 1600), radius: 400, height: -12),
+        ],
+        ground: [
+            (kind: Woods, shape: Circle(center: (x: 850, y: 1750), radius: 300)),
+            (kind: Woods, shape: Circle(center: (x: 1150, y: 1980), radius: 200)),
+            (kind: Woods, shape: Polygon(points: [
+                (x: 3150, y: 330), (x: 3620, y: 280), (x: 3720, y: 700), (x: 3260, y: 760),
+            ])),
+            (kind: Town, shape: Rect(min: (x: 1980, y: 1600), max: (x: 2220, y: 1760))),
+            (kind: Marsh, shape: Circle(center: (x: 3350, y: 1600), radius: 220)),
+        ],
+    ),
+
+    sides: [
+        (
+            name: "Blue Army",
+            color: "#2f5fb3",
+            general: (x: 1950, y: 2650),
+            deploy_zone: (min: (x: 300, y: 2150), max: (x: 3700, y: 2900)),
+            units: [
+                (name: "1st Line", type: "line_infantry", pos: (x: 1100, y: 2350), facing: (x: 0, y: -1)),
+                (name: "2nd Line", type: "line_infantry", pos: (x: 1450, y: 2350), facing: (x: 0, y: -1)),
+                (name: "3rd Line", type: "line_infantry", pos: (x: 1800, y: 2350), facing: (x: 0, y: -1)),
+                (name: "4th Line", type: "line_infantry", pos: (x: 2150, y: 2350), facing: (x: 0, y: -1)),
+                (name: "5th Line", type: "line_infantry", pos: (x: 2500, y: 2350), facing: (x: 0, y: -1)),
+                (name: "6th Line", type: "line_infantry", pos: (x: 2850, y: 2400), facing: (x: 0, y: -1)),
+                (name: "Rifles", type: "light_infantry", pos: (x: 1700, y: 2200), facing: (x: 0, y: -1)),
+                (name: "A Battery", type: "foot_artillery", pos: (x: 2000, y: 2250), facing: (x: 0, y: -1)),
+                (name: "B Battery", type: "foot_artillery", pos: (x: 2700, y: 2250), facing: (x: 0, y: -1)),
+                (name: "1st Hussars", type: "hussars", pos: (x: 700, y: 2500), facing: (x: 0, y: -1)),
+                (name: "Cuirassiers", type: "cuirassiers", pos: (x: 3300, y: 2550), facing: (x: 0, y: -1)),
+            ],
+        ),
+        (
+            name: "Red Army",
+            color: "#b3322f",
+            general: (x: 2000, y: 450),
+            deploy_zone: (min: (x: 300, y: 150), max: (x: 3700, y: 1000)),
+            units: [
+                (name: "Line I", type: "line_infantry", pos: (x: 1100, y: 950), facing: (x: 0, y: 1)),
+                (name: "Line II", type: "line_infantry", pos: (x: 1450, y: 950), facing: (x: 0, y: 1)),
+                (name: "Line III", type: "line_infantry", pos: (x: 1800, y: 950), facing: (x: 0, y: 1)),
+                (name: "Line IV", type: "line_infantry", pos: (x: 2150, y: 950), facing: (x: 0, y: 1)),
+                (name: "Line V", type: "line_infantry", pos: (x: 2500, y: 950), facing: (x: 0, y: 1)),
+                (name: "Guard", type: "guard_infantry", pos: (x: 2000, y: 650), facing: (x: 0, y: 1)),
+                (name: "Voltigeurs", type: "light_infantry", pos: (x: 2850, y: 950), facing: (x: 0, y: 1)),
+                (name: "Grand Battery", type: "foot_artillery", pos: (x: 1650, y: 800), facing: (x: 0, y: 1)),
+                (name: "Horse Guns", type: "foot_artillery", pos: (x: 2400, y: 800), facing: (x: 0, y: 1)),
+                (name: "Chasseurs", type: "hussars", pos: (x: 3300, y: 550), facing: (x: 0, y: 1)),
+                (name: "Carabiniers", type: "cuirassiers", pos: (x: 800, y: 700), facing: (x: 0, y: 1)),
+            ],
+        ),
+    ],
+)

@@ -1,0 +1,17 @@
+[package]
+name = "cw-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+warcomputer = { version = "0.1.0", path = "../../engines/warcomputer" }
+cw-math = { version = "0.1.0", path = "../math" }
+ron = "0.12.3"
+serde = { version = "1.0.230", features = ["derive", "rc"] }
+ts-rs = { version = "12.0.1", optional = true }
+
+[features]
+# Export TypeScript types for the web front-end (cargo test --features ts).
+ts = ["dep:ts-rs", "cw-math/ts", "warcomputer/ts"]
