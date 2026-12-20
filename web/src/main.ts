@@ -28,7 +28,7 @@ worker.onmessage = async (e: MessageEvent<FromWorker>) => {
   const msg = e.data;
   if (msg.type === "ready") {
     const { info } = msg;
-    document.title = `${info.name} · Commandwar`;
+    document.title = `${info.name} · CommandWar`;
     const hud = new Hud(info.name, info.era, info.description, info.army_breaks_below);
     const view = await BattleView.create(document.getElementById("map")!, info, viewer, msg.unitFields, msg.courierFields);
     controller = new Controller(view, worker, info, viewer, hud);
