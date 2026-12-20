@@ -2,16 +2,48 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CommandWar</title>
+    <meta
+      name="description"
+      content="A real-time battle game across the eras of history, played as the general. Free and open source."
+    />
     <script>
-      // Until the start menu lands, send visitors to the battle. Older links
-      // used ?battle= for the scenario.
-      const params = new URLSearchParams(location.search);
-      if (params.has("battle")) {
-        params.set("scenario", params.get("battle"));
-        params.delete("battle");
-      }
-      location.replace("battle" + (params.size ? "?" + params : ""));
+      // Old links opened a battle straight from the root (?battle=, ?seed=, ...).
+      (() => {
+        const params = new URLSearchParams(location.search);
+        if (!["battle", "seed", "side", "spectate"].some((k) => params.has(k))) return;
+        if (params.has("battle")) {
+          params.set("scenario", params.get("battle"));
+          params.delete("battle");
+        }
+        location.replace("battle?" + params);
+      })();
     </script>
   </head>
+  <body class="menu">
+    <canvas id="warmap" aria-hidden="true"></canvas>
+    <div id="layout">
+      <aside id="column">
+        <h1 class="wordmark">CommandWar</h1>
+        <p class="tagline">
+          Command armies across the eras of history. You see only what your soldiers can see, and every order rides out
+          by messenger.
+        </p>
+        <nav id="nav" aria-label="Main menu">
+          <a href="#battle" data-panel="battle">New battle</a>
+          <a href="#watch" data-panel="watch">Watch a battle</a>
+          <a href="#how" data-panel="how">How to play</a>
+          <a href="#about" data-panel="about">About</a>
+        </nav>
+        <footer>
+          <span>Early prototype</span>
+          <a href="https://github.com/zxstimlabs/commandwar" target="_blank" rel="noopener">Source on GitHub</a>
+        </footer>
+      </aside>
+      <section id="panel" hidden></section>
+    </div>
+    <p id="status" role="status">Unrolling the maps…</p>
+    <script type="module" src="/src/pages/menu.ts"></script>
+  </body>
 </html>

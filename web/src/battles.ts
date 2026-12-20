@@ -5,6 +5,7 @@ import napoleonic from "../../data/eras/napoleonic.ron?raw";
 import roman from "../../data/eras/roman.ron?raw";
 import theBrook from "../../data/scenarios/the_brook.ron?raw";
 import theRidge from "../../data/scenarios/the_ridge.ron?raw";
+import type { MapStyle } from "./menu/theatre-map";
 
 export interface BattleDef {
   /** Used in the battle page's URL. */
@@ -13,13 +14,15 @@ export interface BattleDef {
   era: string;
   /** Map and armies, as RON text. */
   scenario: string;
+  /** How the menu draws its map: in the style of the era. */
+  map: MapStyle;
   /** A test battle that is not balanced yet. */
   experimental?: boolean;
 }
 
 export const BATTLES: BattleDef[] = [
-  { id: "the_brook", era: roman, scenario: theBrook },
-  { id: "the_ridge", era: napoleonic, scenario: theRidge, experimental: true },
+  { id: "the_brook", era: roman, scenario: theBrook, map: "papyrus" },
+  { id: "the_ridge", era: napoleonic, scenario: theRidge, map: "paper", experimental: true },
 ];
 
 /** The battle with this id, or the first one. */
