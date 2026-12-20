@@ -1,0 +1,184 @@
+// The DOM around the map: top bar, army and selection panels, battle log, end screen.
+import type { EndReason } from "./generated/EndReason";
+import type { Phase } from "./generated/Phase";
+import type { SideSummary } from "./protocol";
+import { STATE_NAMES } from "./view/battle";
+
+export type LogTone = "info" | "good" | "bad" | "warn" | "quiet";
+
+export interface SelectionDetail {
+  own: boolean;
+  name: string;
+  type: string;
+  men: number;
+  start: number;
+  morale: number;
+  state: number;
+  order: string;
+  courier: string | null;
+  firing: string | null;
+  melee: boolean;
+  terrain: string;
+  elevation: number;
+  routed: number;
+  /** Missile weapon, if any, and how many each man has left of how many. */
+  weapon: string | null;
+  ammo: { left: number; full: number } | null;
+  armor: number;
+}
+
+export interface HudState {
+  tick: number;
+  phase: Phase;
+  summary: SideSummary[];
+  viewer: number;
+  selection: SelectionDetail[];
+}
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+function esc(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+/** Battle clock: the fight opens at 10:00. */
+export function clock(tick: number): string {
+  const total = 10 * 3600 + tick;
+  const h = Math.floor(total / 3600) % 24;
+  const m = Math.floor((total % 3600) / 60);
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+const STATE_CLASS = ["steady", "shaken", "wavering", "routing"];
+
+export class Hud {
+  onSpeed: (k: number) => void = () => {};
+  onPause: () => void = () => {};
+  onBegin: () => void = () => {};
+  private lastPhase = "";
+  private lastSelection = "";
+
+  constructor(
+    title: string,
+    era: string,
+    description: string,
+    private readonly breaksBelow: number,
+  ) {
+    $("title").textContent = title;
+    $("era").textContent = era;
+    $("briefing").textContent = description;
+    $("begin").addEventListener("click", () => this.onBegin());
+    $("pause").addEventListener("click", () => this.onPause());
+    document.querySelectorAll<HTMLButtonElement>("#speed button[data-speed]").forEach((b) =>
+      b.addEventListener("click", () => this.onSpeed(Number(b.dataset.speed))),
+    );
+    $("help-toggle").addEventListener("click", () => $("help").classList.toggle("open"));
+  }
+
+  setSpeed(k: number, paused: boolean) {
+    document.querySelectorAll<HTMLButtonElement>("#speed button[data-speed]").forEach((b) =>
+      b.classList.toggle("active", !paused && Number(b.dataset.speed) === k),
+    );
+    $("pause").classList.toggle("active", paused);
+    $("pause").textContent = paused ? "Paused" : "Pause";
+  }
+
+  cursor(text: string) {
+    $("cursor").textContent = text;
+  }
+
+  log(tick: number, text: string, tone: LogTone) {
+    const list = $("log-list");
+    const li = document.createElement("li");
+    li.className = tone;
+    li.innerHTML = `<time>${clock(tick)}</time>${esc(text)}`;
+    list.prepend(li);
+    while (list.children.length > 60) list.lastChild?.remove();
+  }
+
+  update(s: HudState) {
+    const phase = s.phase.phase;
+    if (phase !== this.lastPhase) {
+      this.lastPhase = phase;
+      $("phase").textContent = phase === "Deployment" ? "Deployment" : phase === "Battle" ? "Battle" : "Ended";
+      $("phase").className = `badge ${phase.toLowerCase()}`;
+      $("begin").hidden = phase !== "Deployment";
+      $("deploy-banner").hidden = phase !== "Deployment";
+    }
+    $("clock").textContent = phase === "Deployment" ? "Before the battle" : `${clock(s.tick)} · ${Math.floor(s.tick / 60)} min`;
+
+    const own = s.summary[s.viewer];
+    if (own) {
+      const lost = own.killed + own.wounded + own.captured;
+      const pct = Math.round(own.share * 100);
+      $("army").innerHTML = `
+        <h3>${esc(own.name)}</h3>
+        <div class="meter"><span style="width:${pct}%"></span></div>
+        <p><b>${own.men.toLocaleString()}</b> of ${own.start.toLocaleString()} men still fighting (${pct}%)</p>
+        <p class="dim">Lost ${lost.toLocaleString()}: ${own.killed.toLocaleString()} killed, ${own.wounded.toLocaleString()} wounded, ${own.captured.toLocaleString()} captured</p>
+        <p class="dim">The army quits the field below ${Math.round(this.breaksBelow * 100)}%.</p>`;
+    }
+
+    const key = JSON.stringify(s.selection);
+    if (key !== this.lastSelection) {
+      this.lastSelection = key;
+      $("selection").innerHTML =
+        s.selection.length === 0
+          ? `<p class="dim">Click a unit to select it. Shift-drag to select several. Click your general's flag to move him.</p>`
+          : s.selection.map((u) => this.unitCard(u)).join("");
+    }
+  }
+
+  private unitCard(u: SelectionDetail): string {
+    const state = STATE_NAMES[u.state] ?? "";
+    const strength = Math.round((u.men / u.start) * 100);
+    const lines: string[] = [];
+    if (u.own) {
+      lines.push(`<div class="row"><span>Morale</span><div class="meter ${STATE_CLASS[u.state]}"><span style="width:${Math.round(Math.max(0, u.morale) * 100)}%"></span></div><b class="${STATE_CLASS[u.state]}">${state}</b></div>`);
+      lines.push(`<p>${esc(u.order)}${u.firing ? ` · firing on ${esc(u.firing)}` : ""}${u.melee ? " · <b class='routing'>in melee</b>" : ""}</p>`);
+      if (u.courier) lines.push(`<p class="courier">New orders arrive in ${u.courier}</p>`);
+      if (u.weapon && u.ammo) {
+        const { left, full } = u.ammo;
+        lines.push(
+          left <= 0
+            ? `<p class="warn">${esc(u.weapon)}: all thrown. It will close to hand-to-hand.</p>`
+            : `<p class="dim">${esc(u.weapon)}: ${Math.round(left)} of ${full} each</p>`,
+        );
+      }
+      if (u.routed > 0) lines.push(`<p class="dim">Has broken ${u.routed}× before: brittle.</p>`);
+    } else {
+      const est = Math.round(u.men / 50) * 50;
+      lines.push(`<p>About ${est.toLocaleString()} men · <b class="${STATE_CLASS[u.state]}">${state}</b></p>`);
+    }
+    return `<div class="card ${u.own ? "own" : "enemy"}">
+      <h3>${esc(u.name)}</h3>
+      <p class="dim">${esc(u.type)}${u.armor > 0 ? ` · armour ${Math.round(u.armor * 100)}%` : ""} · ${esc(u.terrain)}, ${u.elevation.toFixed(0)} m</p>
+      ${u.own ? `<div class="row"><span>Men</span><div class="meter"><span style="width:${strength}%"></span></div><b>${u.men}</b></div>` : ""}
+      ${lines.join("")}
+    </div>`;
+  }
+
+  showEnd(winner: number | null, reason: EndReason, viewer: number, summary: SideSummary[]) {
+    const title = winner === null ? "Drawn battle" : winner === viewer ? "Victory" : "Defeat";
+    const why = reason === "TimeUp" ? "Night falls on the field." : winner === null ? "Both armies are spent." : `${summary[winner === viewer ? 1 - viewer : viewer]?.name ?? "The enemy"} has quit the field.`;
+    const rows = summary
+      .map(
+        (s) => `<tr><td>${esc(s.name)}</td><td>${s.start.toLocaleString()}</td><td>${s.killed.toLocaleString()}</td><td>${s.wounded.toLocaleString()}</td><td>${s.captured.toLocaleString()}</td><td>${Math.round(s.share * 100)}%</td></tr>`,
+      )
+      .join("");
+    const end = $("end");
+    end.innerHTML = `<div class="panel">
+      <h2 class="${winner === viewer ? "good" : winner === null ? "" : "bad"}">${title}</h2>
+      <p>${esc(why)}</p>
+      <table><thead><tr><th></th><th>Men</th><th>Killed</th><th>Wounded</th><th>Captured</th><th>Still fighting</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="actions"><button id="again">New battle</button><button id="stay" class="secondary">Look at the field</button></div>
+    </div>`;
+    end.hidden = false;
+    $("again").addEventListener("click", () => {
+      const url = new URL(location.href);
+      url.searchParams.set("seed", String(Math.floor(Math.random() * 1e9)));
+      location.href = url.toString();
+    });
+    $("stay").addEventListener("click", () => (end.hidden = true));
+  }
+}

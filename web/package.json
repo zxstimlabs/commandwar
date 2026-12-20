@@ -1,0 +1,22 @@
+{
+  "name": "commandwar-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "wasm": "wasm-pack build ../crates/wasm --target web --out-dir ../../web/src/wasm-pkg --out-name cw_wasm --no-pack",
+    "wasm:dev": "wasm-pack build ../crates/wasm --target web --out-dir ../../web/src/wasm-pkg --out-name cw_wasm --no-pack --profiling",
+    "types": "cd .. && cargo test -q -p cw-sim --features ts --lib export_typescript",
+    "dev": "npm run wasm && vite",
+    "build": "npm run wasm && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "pixi.js": "^8.24.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  }
+}

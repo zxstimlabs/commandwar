@@ -1,0 +1,52 @@
+// Messages between the UI thread and the simulation worker.
+import type { BattleInfo } from "./generated/BattleInfo";
+import type { Command } from "./generated/Command";
+import type { Event } from "./generated/Event";
+import type { Phase } from "./generated/Phase";
+
+export interface SideSummary {
+  name: string;
+  men: number;
+  start: number;
+  killed: number;
+  wounded: number;
+  captured: number;
+  /** Share of starting men still in fighting units. */
+  share: number;
+}
+
+export type ToWorker =
+  | { type: "init"; era: string; scenario: string; seed: number; viewer: number; ai: number[] }
+  | { type: "command"; command: Command }
+  /** Battle seconds per real second; 0 pauses. */
+  | { type: "speed"; ticksPerSecond: number };
+
+export interface Frame {
+  type: "frame";
+  tick: number;
+  phase: Phase;
+  units: Float32Array;
+  couriers: Float32Array;
+  generals: Float32Array;
+  events: Event[];
+  summary: SideSummary[];
+  /** Present when the fog of war was recomputed. */
+  fog?: Uint8Array;
+}
+
+export type FromWorker =
+  | { type: "ready"; info: BattleInfo; unitFields: string[]; courierFields: string[] }
+  | Frame
+  | { type: "rejected"; command: Command; reason: string }
+  | { type: "error"; message: string };
+
+/** Index of each named field in a flat per-row buffer. */
+export function fieldIndex<K extends string>(fields: string[], names: readonly K[]): Record<K, number> {
+  const out = {} as Record<K, number>;
+  for (const n of names) {
+    const i = fields.indexOf(n);
+    if (i < 0) throw new Error(`simulation does not export field "${n}"`);
+    out[n] = i;
+  }
+  return out;
+}

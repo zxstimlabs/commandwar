@@ -1,0 +1,455 @@
+// The battle map: a camera over the terrain, with units, couriers, orders, fire
+// and fog drawn on top. It only draws; input and HUD live elsewhere.
+import { Application, Container, Graphics, Sprite, Text, Texture } from "pixi.js";
+import type { BattleInfo } from "../generated/BattleInfo";
+import type { UnitInfo } from "../generated/UnitInfo";
+import { fieldIndex } from "../protocol";
+import { FOG_SCALE, FogCanvas, Heights, TERRAIN_MPP, paintTerrain } from "./terrain";
+
+export const UNIT_FIELDS = [
+  "x", "y", "fx", "fy", "men", "morale", "state", "gone", "side", "visible",
+  "order", "ox", "oy", "target", "eta", "fire", "melee", "elev", "routed", "ammo",
+] as const;
+export const COURIER_FIELDS = ["x", "y", "unit", "order", "ox", "oy", "eta"] as const;
+export type UnitField = (typeof UNIT_FIELDS)[number];
+export type CourierField = (typeof COURIER_FIELDS)[number];
+
+export const STATE_NAMES = ["Steady", "Shaken", "Wavering", "Routing"] as const;
+export const ROUTING = 3;
+
+/** One frame of per-unit state from the simulation. */
+export class UnitTable {
+  constructor(
+    readonly data: Float32Array,
+    readonly idx: Record<UnitField, number>,
+    /** Fields per unit row. */
+    readonly stride: number,
+  ) {}
+  get(i: number, f: UnitField): number {
+    return this.data[i * this.stride + this.idx[f]];
+  }
+}
+
+export interface Courier {
+  x: number;
+  y: number;
+  unit: number;
+  order: number;
+  ox: number;
+  oy: number;
+  eta: number;
+}
+
+export interface DrawState {
+  prev: UnitTable;
+  curr: UnitTable;
+  /** 0..1 between prev and curr. */
+  alpha: number;
+  couriers: Courier[];
+  generals: Float32Array;
+  tick: number;
+  deploying: boolean;
+  ended: boolean;
+  selected: Set<number>;
+  generalSelected: boolean;
+  hover: number | null;
+  /** Deployment drag: unit id → preview position. */
+  dragging: Map<number, { x: number; y: number }>;
+  box: { x0: number; y0: number; x1: number; y1: number } | null;
+}
+
+const hex = (s: string) => parseInt(s.replace("#", ""), 16);
+
+function lighten(c: number, t: number): number {
+  const r = (c >> 16) & 255;
+  const g = (c >> 8) & 255;
+  const b = c & 255;
+  const f = (v: number) => Math.round(v + (255 - v) * t);
+  return (f(r) << 16) | (f(g) << 8) | f(b);
+}
+
+function dashLine(g: Graphics, x1: number, y1: number, x2: number, y2: number, dash: number, gap: number) {
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  if (len === 0) return;
+  const ux = (x2 - x1) / len;
+  const uy = (y2 - y1) / len;
+  for (let d = 0; d < len; d += dash + gap) {
+    const e = Math.min(d + dash, len);
+    g.moveTo(x1 + ux * d, y1 + uy * d).lineTo(x1 + ux * e, y1 + uy * e);
+  }
+}
+
+class UnitSprite {
+  readonly body = new Graphics();
+  readonly label: Container = new Container();
+  private readonly name: Text;
+  private readonly bar = new Graphics();
+  private key = "";
+
+  constructor(
+    readonly info: UnitInfo,
+    readonly color: number,
+    readonly own: boolean,
+  ) {
+    this.name = new Text({
+      text: own ? info.name : info.type_name,
+      style: { fontFamily: "system-ui, sans-serif", fontSize: 11, fill: 0x1b1d22, fontWeight: own ? "600" : "400" },
+      resolution: 2,
+    });
+    this.name.anchor.set(0.5, 0);
+    this.label.addChild(this.name, this.bar);
+  }
+
+  draw(widthM: number, state: number, selected: boolean, melee: boolean, morale: number) {
+    const key = `${Math.round(widthM)}|${state}|${selected}|${melee}|${Math.round(morale * 20)}`;
+    if (key === this.key) return;
+    this.key = key;
+    const g = this.body;
+    const w = widthM;
+    const d = this.info.depth;
+    const routing = state === ROUTING;
+    g.clear();
+    if (selected) {
+      g.rect(-w / 2 - 6, -d / 2 - 6, w + 12, d + 12).stroke({ width: 1.5, color: 0xffffff, pixelLine: false, alpha: 0.95 });
+    }
+    const fill = this.own ? this.color : lighten(this.color, 0.1);
+    g.rect(-w / 2, -d / 2, w, d).fill({ color: fill, alpha: routing ? 0.35 : state === 2 ? 0.65 : 0.92 });
+    g.rect(-w / 2, -d / 2, w, d).stroke({ width: 1, color: melee ? 0xd62020 : 0x15171b, pixelLine: !melee, alpha: 0.9 });
+    if (melee) g.rect(-w / 2, -d / 2, w, d).stroke({ width: 4, color: 0xd62020, alpha: 0.8 });
+    // Front edge: shows which way the unit faces.
+    g.rect(-w / 2, -d / 2, w, Math.max(3, d * 0.2)).fill({ color: 0x15171b, alpha: routing ? 0.3 : 0.75 });
+    // Map symbol.
+    const s = { width: 1, color: 0xf4f1e8, pixelLine: true, alpha: routing ? 0.5 : 0.95 };
+    const sx = Math.min(w, d * 2.2) / 2;
+    const sy = d / 2 - 1;
+    if (this.info.class === "Infantry") {
+      g.moveTo(-sx, -sy + 3).lineTo(sx, sy).moveTo(-sx, sy).lineTo(sx, -sy + 3).stroke(s);
+    } else if (this.info.class === "Cavalry") {
+      g.moveTo(-sx, sy).lineTo(sx, -sy + 3).stroke(s);
+    } else {
+      g.circle(0, 2, Math.min(d, w) * 0.22).fill({ color: 0xf4f1e8, alpha: routing ? 0.5 : 0.95 });
+    }
+
+    // Morale bar under the label (own units only).
+    this.bar.clear();
+    if (this.own && morale >= 0) {
+      const bw = 34;
+      const col = state === 0 ? 0x3c8d40 : state === 1 ? 0xc9a227 : state === 2 ? 0xd9731f : 0xc0392b;
+      this.bar.rect(-bw / 2, 15, bw, 3).fill({ color: 0x000000, alpha: 0.25 });
+      this.bar.rect(-bw / 2, 15, bw * Math.max(0, Math.min(1, morale)), 3).fill(col);
+    }
+  }
+}
+
+export class BattleView {
+  readonly app: Application;
+  readonly world = new Container();
+  readonly heights: Heights;
+  zoom = 1;
+  tx = 0;
+  ty = 0;
+
+  private readonly zones = new Graphics();
+  private readonly fogCanvas: FogCanvas;
+  private readonly fogTexture: Texture;
+  private readonly fogSprite: Sprite;
+  private readonly orders = new Graphics();
+  private readonly fire = new Graphics();
+  private readonly unitLayer = new Container();
+  private readonly markers = new Graphics();
+  private readonly labelLayer = new Container();
+  private readonly screen = new Graphics();
+  private readonly sprites: UnitSprite[];
+  private readonly colors: number[];
+  readonly unitIdx: Record<UnitField, number>;
+  readonly courierIdx: Record<CourierField, number>;
+  /** Floats per row in the worker's buffers. */
+  readonly unitStride: number;
+  readonly courierStride: number;
+  /** Last known positions of enemies that went out of sight. */
+  private readonly ghosts = new Map<number, { x: number; y: number; fx: number; fy: number; tick: number }>();
+  private ghostLayer = new Graphics();
+
+  private constructor(
+    app: Application,
+    readonly info: BattleInfo,
+    readonly viewer: number,
+    unitFields: string[],
+    courierFields: string[],
+  ) {
+    this.app = app;
+    this.unitIdx = fieldIndex(unitFields, UNIT_FIELDS);
+    this.courierIdx = fieldIndex(courierFields, COURIER_FIELDS);
+    this.unitStride = unitFields.length;
+    this.courierStride = courierFields.length;
+    this.heights = new Heights(info.map);
+    this.colors = info.sides.map((s) => hex(s.color));
+
+    const terrain = new Sprite(Texture.from(paintTerrain(info.map, this.heights)));
+    terrain.scale.set(TERRAIN_MPP);
+
+    this.fogCanvas = new FogCanvas(info.map);
+    this.fogCanvas.update(null);
+    this.fogTexture = Texture.from(this.fogCanvas.canvas);
+    this.fogSprite = new Sprite(this.fogTexture);
+    this.fogSprite.scale.set(info.map.cell / FOG_SCALE);
+
+    this.sprites = info.units.map((u) => {
+      const s = new UnitSprite(u, this.colors[u.side], u.side === viewer);
+      this.unitLayer.addChild(s.body);
+      this.labelLayer.addChild(s.label);
+      return s;
+    });
+
+    this.world.addChild(terrain, this.zones, this.fogSprite, this.ghostLayer, this.orders, this.fire, this.unitLayer, this.markers, this.labelLayer);
+    app.stage.addChild(this.world, this.screen);
+  }
+
+  static async create(el: HTMLElement, info: BattleInfo, viewer: number, unitFields: string[], courierFields: string[]) {
+    const app = new Application();
+    await app.init({
+      resizeTo: el,
+      background: "#23262b",
+      antialias: true,
+      autoDensity: true,
+      resolution: Math.min(window.devicePixelRatio || 1, 2),
+    });
+    el.appendChild(app.canvas);
+    const view = new BattleView(app, info, viewer, unitFields, courierFields);
+    view.fit();
+    return view;
+  }
+
+  fit() {
+    const { width, height } = this.app.screen;
+    const m = this.info.map;
+    this.zoom = Math.min(width / m.width, height / m.height) * 0.95;
+    this.tx = (width - m.width * this.zoom) / 2;
+    this.ty = (height - m.height * this.zoom) / 2;
+  }
+
+  toWorld(sx: number, sy: number) {
+    return { x: (sx - this.tx) / this.zoom, y: (sy - this.ty) / this.zoom };
+  }
+
+  zoomAt(sx: number, sy: number, factor: number) {
+    const before = this.toWorld(sx, sy);
+    const m = this.info.map;
+    const minZoom = Math.min(this.app.screen.width / m.width, this.app.screen.height / m.height) * 0.5;
+    this.zoom = Math.min(Math.max(this.zoom * factor, minZoom), 6);
+    this.tx = sx - before.x * this.zoom;
+    this.ty = sy - before.y * this.zoom;
+  }
+
+  pan(dx: number, dy: number) {
+    this.tx += dx;
+    this.ty += dy;
+  }
+
+  setFog(visible: Uint8Array | null) {
+    this.fogCanvas.update(visible);
+    this.fogTexture.source.update();
+  }
+
+  unitWidth(i: number, men: number): number {
+    const u = this.info.units[i];
+    return u.frontage * Math.max(0.35, Math.min(1, men / u.start_men));
+  }
+
+  /** The unit under a world point, among those `accept` allows. */
+  unitAt(t: UnitTable, wx: number, wy: number, accept: (i: number) => boolean, slop = 6 / this.zoom): number | null {
+    let best: number | null = null;
+    let bestD = Infinity;
+    for (let i = 0; i < this.info.units.length; i++) {
+      if (!accept(i) || t.get(i, "gone") > 0 || t.get(i, "visible") === 0) continue;
+      const x = t.get(i, "x");
+      const y = t.get(i, "y");
+      const fx = t.get(i, "fx");
+      const fy = t.get(i, "fy");
+      // Local frame: front is -y. Right vector = (-fy, fx).
+      const dx = wx - x;
+      const dy = wy - y;
+      const along = dx * -fy + dy * fx;
+      const back = -(dx * fx + dy * fy);
+      const w = this.unitWidth(i, t.get(i, "men")) / 2 + slop;
+      const d = this.info.units[i].depth / 2 + slop;
+      if (Math.abs(along) <= w && Math.abs(back) <= d) {
+        const dist = dx * dx + dy * dy;
+        if (dist < bestD) {
+          bestD = dist;
+          best = i;
+        }
+      }
+    }
+    return best;
+  }
+
+  draw(s: DrawState) {
+    this.world.position.set(this.tx, this.ty);
+    this.world.scale.set(this.zoom);
+    const px = 1 / this.zoom; // one screen pixel in metres
+    const { prev, curr, alpha } = s;
+    const lerp = (i: number, f: UnitField) => prev.get(i, f) + (curr.get(i, f) - prev.get(i, f)) * alpha;
+    const pos = (i: number) => {
+      const drag = s.dragging.get(i);
+      return drag ?? { x: lerp(i, "x"), y: lerp(i, "y") };
+    };
+
+    // Deployment zones.
+    const z = this.zones.clear();
+    if (s.deploying) {
+      for (const side of this.info.sides) {
+        const r = side.deploy_zone;
+        const c = this.colors[side.id];
+        const own = side.id === this.viewer;
+        z.rect(r.min.x, r.min.y, r.max.x - r.min.x, r.max.y - r.min.y)
+          .fill({ color: c, alpha: own ? 0.1 : 0.05 })
+          .stroke({ width: (own ? 2 : 1) * px, color: c, alpha: own ? 0.8 : 0.4 });
+      }
+    }
+
+    // Units.
+    const n = this.info.units.length;
+    for (let i = 0; i < n; i++) {
+      const sp = this.sprites[i];
+      const gone = curr.get(i, "gone") > 0;
+      const visible = curr.get(i, "visible") > 0;
+      const side = curr.get(i, "side");
+      if (side !== this.viewer && !s.ended) {
+        if (visible) this.ghosts.delete(i);
+        else if (prev.get(i, "visible") > 0 && !this.ghosts.has(i)) {
+          this.ghosts.set(i, { x: prev.get(i, "x"), y: prev.get(i, "y"), fx: prev.get(i, "fx"), fy: prev.get(i, "fy"), tick: s.tick });
+        }
+      }
+      const show = !gone && (visible || s.ended);
+      sp.body.visible = show;
+      sp.label.visible = show && (side === this.viewer || this.zoom > 0.15 || s.hover === i);
+      if (!show) continue;
+      const p = pos(i);
+      const fx = lerp(i, "fx");
+      const fy = lerp(i, "fy");
+      const state = curr.get(i, "state");
+      sp.draw(this.unitWidth(i, curr.get(i, "men")), state, s.selected.has(i), curr.get(i, "melee") >= 0, curr.get(i, "morale"));
+      sp.body.position.set(p.x, p.y);
+      sp.body.rotation = Math.atan2(fy, fx) + Math.PI / 2;
+      if (state === ROUTING) sp.body.alpha = 0.55 + 0.45 * Math.abs(Math.sin(performance.now() / 180));
+      else sp.body.alpha = 1;
+      sp.label.position.set(p.x, p.y + this.info.units[i].depth / 2 + 4 * px);
+      sp.label.scale.set(px);
+    }
+
+    // Ghosts: where hidden enemies were last seen.
+    const gl = this.ghostLayer.clear();
+    for (const [i, g] of this.ghosts) {
+      if (s.tick - g.tick > 900 || curr.get(i, "gone") > 0) {
+        this.ghosts.delete(i);
+        continue;
+      }
+      const w = this.unitWidth(i, curr.get(i, "men")) / 2;
+      const d = this.info.units[i].depth / 2;
+      const rx = -g.fy;
+      const ry = g.fx;
+      const corners = [
+        [g.x - rx * w - g.fx * d, g.y - ry * w - g.fy * d],
+        [g.x + rx * w - g.fx * d, g.y + ry * w - g.fy * d],
+        [g.x + rx * w + g.fx * d, g.y + ry * w + g.fy * d],
+        [g.x - rx * w + g.fx * d, g.y - ry * w + g.fy * d],
+      ];
+      for (let k = 0; k < 4; k++) {
+        const [ax, ay] = corners[k];
+        const [bx, by] = corners[(k + 1) % 4];
+        dashLine(gl, ax, ay, bx, by, 6 * px, 4 * px);
+      }
+      gl.stroke({ width: 1.5 * px, color: this.colors[curr.get(i, "side")], alpha: 0.6 });
+    }
+
+    // Orders for own units: faint for all, bold for selected.
+    const o = this.orders.clear();
+    for (let i = 0; i < n; i++) {
+      if (curr.get(i, "side") !== this.viewer || curr.get(i, "gone") > 0) continue;
+      const order = curr.get(i, "order");
+      if (order <= 0) continue;
+      const p = pos(i);
+      const sel = s.selected.has(i);
+      const ox = curr.get(i, "ox");
+      const oy = curr.get(i, "oy");
+      const color = order === 2 ? 0xb3322f : 0x1f2a44;
+      o.moveTo(p.x, p.y).lineTo(ox, oy).stroke({ width: (sel ? 2 : 1) * px, color, alpha: sel ? 0.85 : 0.3 });
+      if (order === 1) o.circle(ox, oy, 5 * px).stroke({ width: 1.5 * px, color, alpha: sel ? 0.9 : 0.35 });
+      if (order === 2) this.arrowHead(o, p.x, p.y, ox, oy, px, color, sel ? 0.9 : 0.35);
+    }
+    // Orders still riding with couriers (dashed), for selected units.
+    for (const c of s.couriers) {
+      if (!s.selected.has(c.unit)) continue;
+      const p = pos(c.unit);
+      dashLine(o, p.x, p.y, c.ox, c.oy, 10 * px, 6 * px);
+      o.stroke({ width: 1.5 * px, color: c.order === 2 ? 0xb3322f : 0x1f2a44, alpha: 0.7 });
+    }
+    // Range ring for a single selected unit.
+    if (s.selected.size === 1) {
+      const i = [...s.selected][0];
+      const range = this.info.units[i].range;
+      if (range > 0) {
+        const p = pos(i);
+        o.circle(p.x, p.y, range).stroke({ width: 1 * px, color: 0x1f2a44, alpha: 0.35 });
+      }
+    }
+
+    // Fire and melee.
+    const f = this.fire.clear();
+    const flicker = 0.35 + 0.5 * Math.random();
+    for (let i = 0; i < n; i++) {
+      const t = curr.get(i, "fire");
+      if (t < 0 || curr.get(i, "visible") === 0 || curr.get(i, "gone") > 0) continue;
+      if (curr.get(t, "visible") === 0 && !s.ended) continue;
+      const a = pos(i);
+      const b = pos(t);
+      const art = this.info.units[i].class === "Artillery";
+      f.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({
+        width: (art ? 2 : 1) * px,
+        color: art ? 0xff9a1f : lighten(this.colors[curr.get(i, "side")], 0.35),
+        alpha: flicker * (art ? 0.9 : 0.6),
+      });
+    }
+
+    // Couriers and generals.
+    const mk = this.markers.clear();
+    const own = this.colors[this.viewer];
+    for (const c of s.couriers) {
+      mk.circle(c.x, c.y, 4 * px).fill(own).stroke({ width: 1.5 * px, color: 0xffffff });
+    }
+    for (let k = 0; k * 3 < s.generals.length; k++) {
+      if (s.generals[k * 3 + 2] === 0) continue;
+      const gx = s.generals[k * 3];
+      const gy = s.generals[k * 3 + 1];
+      const c = this.colors[k];
+      const r = 7 * px;
+      if (k === this.viewer && s.generalSelected) mk.circle(gx, gy, r * 2).stroke({ width: 2 * px, color: 0xffffff });
+      mk.circle(gx, gy, r).fill(c).stroke({ width: 2 * px, color: 0xffffff });
+      mk.moveTo(gx, gy - r).lineTo(gx, gy - r * 3.2).stroke({ width: 1.5 * px, color: 0x15171b });
+      mk.poly([gx, gy - r * 3.2, gx + r * 1.8, gy - r * 2.7, gx, gy - r * 2.2]).fill(c);
+    }
+    for (const [i, p] of s.dragging) {
+      const r = this.info.units[i];
+      mk.circle(p.x, p.y, Math.max(r.frontage, r.depth) / 2 + 8 * px).stroke({ width: 1 * px, color: 0xffffff, alpha: 0.7 });
+    }
+
+    // Selection box (screen space).
+    const sc = this.screen.clear();
+    if (s.box) {
+      const { x0, y0, x1, y1 } = s.box;
+      sc.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0))
+        .fill({ color: 0xffffff, alpha: 0.08 })
+        .stroke({ width: 1, color: 0xffffff, alpha: 0.8 });
+    }
+  }
+
+  private arrowHead(g: Graphics, x0: number, y0: number, x1: number, y1: number, px: number, color: number, alpha: number) {
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    if (len < 1) return;
+    const ux = (x1 - x0) / len;
+    const uy = (y1 - y0) / len;
+    const s = 10 * px;
+    g.poly([x1, y1, x1 - ux * s - uy * s * 0.6, y1 - uy * s + ux * s * 0.6, x1 - ux * s + uy * s * 0.6, y1 - uy * s - ux * s * 0.6]).fill({ color, alpha });
+  }
+}

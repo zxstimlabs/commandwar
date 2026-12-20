@@ -1,0 +1,538 @@
+// Ties the simulation worker, the map view and the HUD together, and turns mouse
+// and keyboard input into commands.
+import type { BattleInfo } from "./generated/BattleInfo";
+import type { Command } from "./generated/Command";
+import type { Event } from "./generated/Event";
+import type { Phase } from "./generated/Phase";
+import type { Frame, FromWorker, SideSummary, ToWorker } from "./protocol";
+import { Hud, type LogTone } from "./hud";
+import { BattleView, type Courier, UnitTable } from "./view/battle";
+import { terrainAt } from "./view/terrain";
+
+/** Battle seconds per real second for each speed setting. */
+export const SPEEDS = [5, 10, 20, 40];
+const FRAME_MS = 50;
+
+export class Controller {
+  private prev: UnitTable;
+  private curr: UnitTable;
+  private frameAt = performance.now();
+  private couriers: Courier[] = [];
+  private generals: Float32Array = new Float32Array();
+  private tick = 0;
+  private phase: Phase = { phase: "Deployment" };
+  private summary: SideSummary[] = [];
+  private speed = 1;
+  private paused = false;
+
+  private selected = new Set<number>();
+  private generalSelected = false;
+  private inspect: number | null = null;
+  private hover: number | null = null;
+  private dragging = new Map<number, { x: number; y: number }>();
+  private draggingGeneral = false;
+  private box: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  private panning: { x: number; y: number; moved: boolean } | null = null;
+  private keys = new Set<string>();
+
+  constructor(
+    private readonly view: BattleView,
+    private readonly worker: Worker,
+    private readonly info: BattleInfo,
+    private readonly viewer: number,
+    private readonly hud: Hud,
+  ) {
+    const empty = new Float32Array(info.units.length * view.unitStride);
+    this.prev = this.curr = new UnitTable(empty, view.unitIdx, view.unitStride);
+    hud.onSpeed = (k) => this.setSpeed(k);
+    hud.onPause = () => this.togglePause();
+    hud.onBegin = () => this.send({ type: "Ready" });
+    this.bindInput();
+    view.app.ticker.add(() => this.render());
+    this.setSpeed(1);
+  }
+
+  private get deploying() {
+    return this.phase.phase === "Deployment";
+  }
+
+  private get ended() {
+    return this.phase.phase === "Ended";
+  }
+
+  send(command: Command) {
+    this.worker.postMessage({ type: "command", command } satisfies ToWorker);
+  }
+
+  private setSpeed(k: number) {
+    this.speed = k;
+    this.paused = false;
+    this.pushSpeed();
+  }
+
+  private togglePause() {
+    this.paused = !this.paused;
+    this.pushSpeed();
+  }
+
+  private pushSpeed() {
+    this.worker.postMessage({ type: "speed", ticksPerSecond: this.paused ? 0 : SPEEDS[this.speed] } satisfies ToWorker);
+    this.hud.setSpeed(this.speed, this.paused);
+  }
+
+  onMessage(msg: FromWorker) {
+    switch (msg.type) {
+      case "frame":
+        this.onFrame(msg);
+        break;
+      case "rejected":
+        this.hud.log(this.tick, `Can't do that: ${msg.reason}.`, "warn");
+        break;
+      case "error":
+        this.hud.log(this.tick, `Simulation error: ${msg.message}`, "bad");
+        break;
+      case "ready":
+        break;
+    }
+  }
+
+  private onFrame(f: Frame) {
+    const stride = this.view.unitStride;
+    this.prev = this.curr.data.length === f.units.length ? this.curr : new UnitTable(f.units, this.view.unitIdx, stride);
+    this.curr = new UnitTable(f.units, this.view.unitIdx, stride);
+    this.frameAt = performance.now();
+    const ci = this.view.courierIdx;
+    const cs = this.view.courierStride;
+    this.couriers = [];
+    for (let k = 0; k + cs <= f.couriers.length; k += cs) {
+      const r = (i: number) => f.couriers[k + i];
+      this.couriers.push({ x: r(ci.x), y: r(ci.y), unit: r(ci.unit), order: r(ci.order), ox: r(ci.ox), oy: r(ci.oy), eta: r(ci.eta) });
+    }
+    this.generals = f.generals;
+    this.tick = f.tick;
+    const wasDeploying = this.deploying;
+    this.phase = f.phase;
+    this.summary = f.summary;
+    if (f.fog) this.view.setFog(this.ended ? null : f.fog);
+    for (const e of f.events) this.describe(e);
+    if (wasDeploying && !this.deploying) this.dragging.clear();
+    // Drop selections of units that are gone.
+    for (const i of this.selected) if (this.curr.get(i, "gone") > 0) this.selected.delete(i);
+    this.hud.update({
+      tick: this.tick,
+      phase: this.phase,
+      summary: this.summary,
+      viewer: this.viewer,
+      selection: this.selectionDetails(),
+    });
+  }
+
+  private name(id: number) {
+    return this.info.units[id]?.name ?? `unit ${id}`;
+  }
+
+  private isOwn(id: number) {
+    return this.info.units[id]?.side === this.viewer;
+  }
+
+  /** Turns sim events into log lines, without leaking what the player can't see. */
+  private describe(e: Event) {
+    const t = this.tick;
+    const log = (text: string, tone: LogTone = "info") => this.hud.log(t, text, tone);
+    const seen = (id: number) => this.isOwn(id) || this.curr.get(id, "visible") > 0;
+    switch (e.type) {
+      case "SideReady":
+        if (e.side !== this.viewer) log("The enemy is in position.");
+        break;
+      case "BattleStarted":
+        log("The battle begins.", "info");
+        break;
+      case "OrderSent":
+        if (e.side === this.viewer) log(`Messenger sent to ${this.name(e.unit)}: arrives in ${mmss(e.eta)}.`, "quiet");
+        break;
+      case "OrderReceived":
+        if (e.side === this.viewer) log(`${this.name(e.unit)} received orders.`, "quiet");
+        break;
+      case "OrderLost":
+        if (e.side === this.viewer) log(`Messenger to ${this.name(e.unit)} arrived too late.`, "warn");
+        break;
+      case "Charge":
+        if (this.isOwn(e.unit)) log(`${this.name(e.unit)} charges ${this.name(e.target)}!`, "good");
+        else if (seen(e.unit)) log(`Enemy ${this.info.units[e.unit].type_name.toLowerCase()} charges ${this.name(e.target)}!`, "bad");
+        break;
+      case "MoraleChanged": {
+        const own = this.isOwn(e.unit);
+        if (!own && !seen(e.unit)) break;
+        const who = own ? this.name(e.unit) : `Enemy ${this.name(e.unit)}`;
+        if (e.to === "Routing") log(`${who} breaks and runs!`, own ? "bad" : "good");
+        else if (e.from === "Routing") log(`${who} rallies.`, own ? "good" : "warn");
+        else if (e.to === "Wavering" && own) log(`${who} is wavering.`, "warn");
+        break;
+      }
+      case "UnitLost": {
+        const own = this.isOwn(e.unit);
+        const who = own ? this.name(e.unit) : `Enemy ${this.name(e.unit)}`;
+        log(e.reason === "Fled" ? `${who} has fled the field.` : `${who} has been shattered.`, own ? "bad" : "good");
+        break;
+      }
+      case "BattleEnded": {
+        const result = e.winner === null ? "The battle is drawn." : e.winner === this.viewer ? "Victory!" : "Defeat.";
+        log(result, e.winner === this.viewer ? "good" : e.winner === null ? "info" : "bad");
+        this.hud.showEnd(e.winner, e.reason, this.viewer, this.summary);
+        this.selected.clear();
+        break;
+      }
+    }
+  }
+
+  private selectionDetails() {
+    const t = this.curr;
+    const ids = this.selected.size > 0 ? [...this.selected] : this.inspect !== null ? [this.inspect] : [];
+    return ids.slice(0, 6).map((i) => {
+      const u = this.info.units[i];
+      const own = u.side === this.viewer;
+      const x = t.get(i, "x");
+      const y = t.get(i, "y");
+      const order = t.get(i, "order");
+      const target = t.get(i, "target");
+      const courier = this.couriers.find((c) => c.unit === i);
+      return {
+        own,
+        name: own ? u.name : `${u.name} (enemy)`,
+        type: u.type_name,
+        men: t.get(i, "men"),
+        start: u.start_men,
+        morale: t.get(i, "morale"),
+        state: t.get(i, "state"),
+        order: order === 1 ? "Marching" : order === 2 ? `Attacking ${this.name(target)}` : order === 0 ? "Holding" : "",
+        courier: courier ? mmss(courier.eta) : null,
+        firing: t.get(i, "fire") >= 0 ? this.name(t.get(i, "fire")) : null,
+        melee: t.get(i, "melee") >= 0,
+        terrain: terrainAt(this.info.map, x, y),
+        elevation: t.get(i, "elev"),
+        routed: t.get(i, "routed"),
+        weapon: u.weapon,
+        ammo: own && u.ammo !== null && t.get(i, "ammo") >= 0 ? { left: t.get(i, "ammo") * u.ammo, full: u.ammo } : null,
+        armor: u.armor,
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------- rendering
+
+  private render() {
+    if (this.keys.size) {
+      const v = 12;
+      const dx = (this.keys.has("a") || this.keys.has("arrowleft") ? v : 0) - (this.keys.has("d") || this.keys.has("arrowright") ? v : 0);
+      const dy = (this.keys.has("w") || this.keys.has("arrowup") ? v : 0) - (this.keys.has("s") || this.keys.has("arrowdown") ? v : 0);
+      if (dx || dy) this.view.pan(dx, dy);
+    }
+    this.view.draw({
+      prev: this.prev,
+      curr: this.curr,
+      alpha: Math.min(1, (performance.now() - this.frameAt) / FRAME_MS),
+      couriers: this.couriers,
+      generals: this.generals,
+      tick: this.tick,
+      deploying: this.deploying,
+      ended: this.ended,
+      selected: this.selected,
+      generalSelected: this.generalSelected,
+      hover: this.hover,
+      dragging: this.dragging,
+      box: this.box,
+    });
+  }
+
+  // -------------------------------------------------------------------- input
+
+  private ownGeneral() {
+    const k = this.viewer * 3;
+    return { x: this.generals[k] ?? 0, y: this.generals[k + 1] ?? 0 };
+  }
+
+  private nearGeneral(wx: number, wy: number) {
+    const g = this.ownGeneral();
+    return Math.hypot(g.x - wx, g.y - wy) < 14 / this.view.zoom;
+  }
+
+  private ownUnitAt(wx: number, wy: number) {
+    return this.view.unitAt(this.curr, wx, wy, (i) => this.isOwn(i));
+  }
+
+  private enemyUnitAt(wx: number, wy: number) {
+    return this.view.unitAt(this.curr, wx, wy, (i) => !this.isOwn(i));
+  }
+
+  private bindInput() {
+    const el = this.view.app.canvas;
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+    el.addEventListener("pointerdown", (e) => this.pointerDown(e));
+    window.addEventListener("pointermove", (e) => this.pointerMove(e));
+    window.addEventListener("pointerup", (e) => this.pointerUp(e));
+    el.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const r = el.getBoundingClientRect();
+        const factor = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
+        this.view.zoomAt(e.clientX - r.left, e.clientY - r.top, factor);
+      },
+      { passive: false },
+    );
+    window.addEventListener("keydown", (e) => this.keyDown(e));
+    window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
+    window.addEventListener("blur", () => this.keys.clear());
+  }
+
+  private local(e: PointerEvent) {
+    const r = this.view.app.canvas.getBoundingClientRect();
+    const sx = e.clientX - r.left;
+    const sy = e.clientY - r.top;
+    return { sx, sy, ...this.view.toWorld(sx, sy) };
+  }
+
+  private pointerDown(e: PointerEvent) {
+    const p = this.local(e);
+    if (e.button === 2) {
+      this.giveOrder(p.x, p.y);
+      return;
+    }
+    if (e.button === 1) {
+      this.panning = { x: p.sx, y: p.sy, moved: true };
+      return;
+    }
+    if (e.button !== 0 || this.ended) {
+      this.panning = { x: p.sx, y: p.sy, moved: false };
+      return;
+    }
+    if (this.nearGeneral(p.x, p.y)) {
+      this.generalSelected = true;
+      this.selected.clear();
+      this.inspect = null;
+      if (this.deploying) this.draggingGeneral = true;
+      return;
+    }
+    const own = this.ownUnitAt(p.x, p.y);
+    if (own !== null) {
+      this.generalSelected = false;
+      this.inspect = null;
+      if (e.shiftKey) {
+        if (this.selected.has(own)) this.selected.delete(own);
+        else this.selected.add(own);
+      } else if (!this.selected.has(own)) {
+        this.selected = new Set([own]);
+      }
+      if (this.deploying) {
+        for (const i of this.selected) {
+          this.dragging.set(i, { x: this.curr.get(i, "x"), y: this.curr.get(i, "y") });
+        }
+        this.panning = { x: p.sx, y: p.sy, moved: false };
+      }
+      return;
+    }
+    const enemy = this.enemyUnitAt(p.x, p.y);
+    if (enemy !== null && !e.shiftKey) {
+      this.inspect = enemy;
+      this.selected.clear();
+      this.generalSelected = false;
+      return;
+    }
+    if (e.shiftKey) this.box = { x0: p.sx, y0: p.sy, x1: p.sx, y1: p.sy };
+    else this.panning = { x: p.sx, y: p.sy, moved: false };
+  }
+
+  private pointerMove(e: PointerEvent) {
+    const p = this.local(e);
+    const own = this.ownUnitAt(p.x, p.y);
+    this.hover = own ?? this.enemyUnitAt(p.x, p.y);
+    this.view.app.canvas.style.cursor = this.hover !== null || this.nearGeneral(p.x, p.y) ? "pointer" : "default";
+    if (p.x >= 0 && p.y >= 0 && p.x <= this.info.map.width && p.y <= this.info.map.height) {
+      const g = this.ownGeneral();
+      this.hud.cursor(
+        `${terrainAt(this.info.map, p.x, p.y)} · elevation ${this.view.heights.at(p.x, p.y).toFixed(0)} m · ${(Math.hypot(p.x - g.x, p.y - g.y) / 1000).toFixed(2)} km from your general`,
+      );
+    }
+    if (this.draggingGeneral) {
+      this.generalDragTo = { x: p.x, y: p.y };
+      this.generals[this.viewer * 3] = p.x;
+      this.generals[this.viewer * 3 + 1] = p.y;
+      return;
+    }
+    if (this.dragging.size && this.panning) {
+      const start = this.view.toWorld(this.panning.x, this.panning.y);
+      const dx = p.x - start.x;
+      const dy = p.y - start.y;
+      if (Math.hypot(p.sx - this.panning.x, p.sy - this.panning.y) > 3) this.panning.moved = true;
+      for (const i of this.dragging.keys()) {
+        this.dragging.set(i, { x: this.curr.get(i, "x") + dx, y: this.curr.get(i, "y") + dy });
+      }
+      return;
+    }
+    if (this.box) {
+      this.box.x1 = p.sx;
+      this.box.y1 = p.sy;
+      return;
+    }
+    if (this.panning) {
+      const dx = p.sx - this.panning.x;
+      const dy = p.sy - this.panning.y;
+      if (Math.abs(dx) + Math.abs(dy) > 2) this.panning.moved = true;
+      if (this.panning.moved) {
+        this.view.pan(dx, dy);
+        this.panning.x = p.sx;
+        this.panning.y = p.sy;
+      }
+    }
+  }
+
+  private generalDragTo: { x: number; y: number } | null = null;
+
+  private pointerUp(e: PointerEvent) {
+    if (this.draggingGeneral) {
+      this.draggingGeneral = false;
+      if (this.generalDragTo) {
+        const zone = this.info.sides[this.viewer].deploy_zone;
+        const to = clampRect(this.generalDragTo, zone);
+        this.send({ type: "MoveGeneral", to });
+        this.generalDragTo = null;
+      }
+      return;
+    }
+    if (this.dragging.size) {
+      if (this.panning?.moved) {
+        const zone = this.info.sides[this.viewer].deploy_zone;
+        for (const [i, pos] of this.dragging) {
+          this.send({ type: "Deploy", unit: i, pos: clampRect(pos, zone) });
+        }
+      }
+      // Keep the preview until the sim confirms, to avoid a flicker back.
+      const done = new Map(this.dragging);
+      setTimeout(() => {
+        for (const i of done.keys()) this.dragging.delete(i);
+      }, 120);
+      this.panning = null;
+      return;
+    }
+    if (this.box) {
+      const b = this.box;
+      this.box = null;
+      const a = this.view.toWorld(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
+      const z = this.view.toWorld(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
+      for (let i = 0; i < this.info.units.length; i++) {
+        if (!this.isOwn(i) || this.curr.get(i, "gone") > 0) continue;
+        const x = this.curr.get(i, "x");
+        const y = this.curr.get(i, "y");
+        if (x >= a.x && x <= z.x && y >= a.y && y <= z.y) this.selected.add(i);
+      }
+      this.generalSelected = false;
+      return;
+    }
+    if (this.panning && !this.panning.moved && e.button === 0) {
+      this.selected.clear();
+      this.generalSelected = false;
+      this.inspect = null;
+    }
+    this.panning = null;
+  }
+
+  /** Right click: send the selected units (or the general) somewhere. */
+  private giveOrder(wx: number, wy: number) {
+    if (this.ended) return;
+    const m = this.info.map;
+    if (this.generalSelected) {
+      this.send({ type: "MoveGeneral", to: clampRect({ x: wx, y: wy }, { min: { x: 0, y: 0 }, max: { x: m.width, y: m.height } }) });
+      return;
+    }
+    if (this.selected.size === 0) return;
+    const enemy = this.enemyUnitAt(wx, wy);
+    if (enemy !== null) {
+      for (const i of this.selected) this.send({ type: "Order", unit: i, order: { kind: "Attack", target: enemy } });
+      return;
+    }
+    // Keep the group's shape: each unit keeps its offset from the group's centre.
+    let cx = 0;
+    let cy = 0;
+    for (const i of this.selected) {
+      cx += this.curr.get(i, "x");
+      cy += this.curr.get(i, "y");
+    }
+    cx /= this.selected.size;
+    cy /= this.selected.size;
+    for (const i of this.selected) {
+      const to = {
+        x: Math.min(Math.max(wx + this.curr.get(i, "x") - cx, 0), m.width),
+        y: Math.min(Math.max(wy + this.curr.get(i, "y") - cy, 0), m.height),
+      };
+      this.send({ type: "Order", unit: i, order: { kind: "Move", to } });
+    }
+  }
+
+  private keyDown(e: KeyboardEvent) {
+    if ((e.target as HTMLElement)?.tagName === "INPUT") return;
+    const k = e.key.toLowerCase();
+    if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
+      this.keys.add(k);
+      e.preventDefault();
+      return;
+    }
+    switch (k) {
+      case " ":
+        e.preventDefault();
+        this.togglePause();
+        break;
+      case "1":
+      case "2":
+      case "3":
+      case "4":
+        this.setSpeed(Number(k) - 1);
+        break;
+      case "h":
+        for (const i of this.selected) this.send({ type: "Order", unit: i, order: { kind: "Hold" } });
+        break;
+      case "g":
+        this.selected.clear();
+        this.generalSelected = true;
+        break;
+      case "f":
+        this.view.fit();
+        break;
+      case "escape":
+        this.selected.clear();
+        this.generalSelected = false;
+        this.inspect = null;
+        break;
+      case "enter":
+        if (this.deploying) this.send({ type: "Ready" });
+        break;
+      case "q":
+      case "e":
+        if (this.deploying) this.rotateSelected(k === "q" ? -Math.PI / 4 : Math.PI / 4);
+        break;
+    }
+  }
+
+  private rotateSelected(angle: number) {
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    for (const i of this.selected) {
+      const fx = this.curr.get(i, "fx");
+      const fy = this.curr.get(i, "fy");
+      this.send({
+        type: "Deploy",
+        unit: i,
+        pos: { x: this.curr.get(i, "x"), y: this.curr.get(i, "y") },
+        facing: { x: fx * c - fy * s, y: fx * s + fy * c },
+      });
+    }
+  }
+}
+
+export function mmss(secs: number): string {
+  const s = Math.max(0, Math.round(secs));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function clampRect(p: { x: number; y: number }, r: { min: { x: number; y: number }; max: { x: number; y: number } }) {
+  return { x: Math.min(Math.max(p.x, r.min.x), r.max.x), y: Math.min(Math.max(p.y, r.min.y), r.max.y) };
+}

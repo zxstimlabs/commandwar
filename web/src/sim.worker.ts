@@ -1,0 +1,108 @@
+// Runs the Rust simulation (compiled to WASM) off the UI thread, so the map never
+// stutters however busy the battle or the AI gets.
+import init, { Battle } from "./wasm-pkg/cw_wasm.js";
+import type { Event } from "./generated/Event";
+import type { Phase } from "./generated/Phase";
+import type { FromWorker, ToWorker } from "./protocol";
+
+const FRAME_MS = 50;
+const FOG_EVERY_MS = 400;
+const MAX_TICKS_PER_FRAME = 40;
+
+let battle: Battle | null = null;
+let ticksPerSecond = 0;
+let carry = 0;
+let last = performance.now();
+let lastFog = 0;
+let fogDirty = true;
+let pending: Event[] = [];
+
+const post = (msg: FromWorker, transfer: Transferable[] = []) =>
+  (self as unknown as Worker).postMessage(msg, transfer);
+
+function frame() {
+  if (!battle) return;
+  const now = performance.now();
+  const dt = (now - last) / 1000;
+  last = now;
+  const phase = JSON.parse(battle.phase()) as Phase;
+
+  let events: Event[] = pending;
+  pending = [];
+  if (phase.phase === "Deployment") {
+    // No time passes, but the AI deploys and declares itself ready.
+    events = events.concat(JSON.parse(battle.step(1)) as Event[]);
+  } else if (phase.phase === "Battle" && ticksPerSecond > 0) {
+    carry += dt * ticksPerSecond;
+    const ticks = Math.min(Math.floor(carry), MAX_TICKS_PER_FRAME);
+    carry -= ticks;
+    if (carry > MAX_TICKS_PER_FRAME) carry = 0; // fell behind: drop the backlog
+    if (ticks > 0) events = events.concat(JSON.parse(battle.step(ticks)) as Event[]);
+  }
+  if (events.some((e) => e.type === "BattleStarted" || e.type === "BattleEnded" || e.type === "UnitLost")) {
+    fogDirty = true;
+  }
+
+  const units = new Float32Array(battle.units());
+  const couriers = new Float32Array(battle.couriers());
+  const generals = new Float32Array(battle.generals());
+  let fog: Uint8Array | undefined;
+  if (fogDirty || now - lastFog > FOG_EVERY_MS) {
+    fog = new Uint8Array(battle.fog());
+    lastFog = now;
+    fogDirty = false;
+  }
+  const transfer: Transferable[] = [units.buffer, couriers.buffer, generals.buffer];
+  if (fog) transfer.push(fog.buffer);
+  post(
+    {
+      type: "frame",
+      tick: battle.tick(),
+      phase: JSON.parse(battle.phase()) as Phase,
+      units,
+      couriers,
+      generals,
+      events,
+      summary: JSON.parse(battle.summary()),
+      fog,
+    },
+    transfer,
+  );
+}
+
+self.onmessage = async (e: MessageEvent<ToWorker>) => {
+  const msg = e.data;
+  try {
+    switch (msg.type) {
+      case "init": {
+        await init();
+        battle = new Battle(msg.era, msg.scenario, msg.seed, msg.viewer, Uint8Array.from(msg.ai));
+        post({
+          type: "ready",
+          info: JSON.parse(battle.info()),
+          unitFields: Battle.unitFields(),
+          courierFields: Battle.courierFields(),
+        });
+        last = performance.now();
+        setInterval(frame, FRAME_MS);
+        break;
+      }
+      case "command": {
+        if (!battle) return;
+        try {
+          pending = pending.concat(JSON.parse(battle.command(JSON.stringify(msg.command))) as Event[]);
+          if (msg.command.type !== "Order") fogDirty = true;
+        } catch (err) {
+          post({ type: "rejected", command: msg.command, reason: String((err as Error).message ?? err) });
+        }
+        break;
+      }
+      case "speed":
+        ticksPerSecond = Math.max(0, msg.ticksPerSecond);
+        carry = 0;
+        break;
+    }
+  } catch (err) {
+    post({ type: "error", message: String((err as Error).message ?? err) });
+  }
+};
