@@ -38,11 +38,14 @@
             surprise_shock: 0.12,     // a volley from behind the crest
         ),
         command: (
-            courier_speed: 6,    // a galloping aide-de-camp, m/s
-            courier_delay: 20,   // writing and handing over the order
             general_sight: 2500, // with a telescope, from horseback
         ),
     ),
+
+    // How orders travel (engines/warcomputer/src/links.rs).
+    links: {
+        "aide": (name: "Aide-de-camp", speed: 6, base_delay: 20), // a written order, galloped over
+    },
 
     // Rules of the period, as data. Each multiplies a quantity when its
     // conditions hold (engines/warcomputer/src/modifiers.rs).

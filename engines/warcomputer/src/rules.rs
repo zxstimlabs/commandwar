@@ -290,10 +290,12 @@ impl Default for MovementRules {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CommandRules {
-    /// Messenger speed in m/s.
-    pub courier_speed: Fx,
-    /// Seconds to write and hand over an order before the messenger rides.
-    pub courier_delay: Fx,
+    /// Keys of the `links` the general sends by, in order of preference, for
+    /// blocks whose type lists none. Every link in key order when left out.
+    pub links: Vec<String>,
+    /// A messenger passing within this many metres of an enemy block risks
+    /// capture (see `LinkDef::capture_risk`).
+    pub capture_distance: Fx,
     /// How fast a general rides about the field, in m/s.
     pub general_speed: Fx,
     /// How far the general can see, in metres: by eye, or with a telescope.
@@ -305,8 +307,8 @@ pub struct CommandRules {
 impl Default for CommandRules {
     fn default() -> Self {
         CommandRules {
-            courier_speed: Fx::from_int(6),
-            courier_delay: Fx::from_int(20),
+            links: Vec::new(),
+            capture_distance: Fx::from_int(300),
             general_speed: Fx::from_int(4),
             general_sight: Fx::from_int(1500),
             general_eye: Fx::from_int(3),

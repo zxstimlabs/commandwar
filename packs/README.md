@@ -40,6 +40,7 @@ Each content file is a RON struct whose fields are **sections**:
 | `terrain` | WarSim | Ground by key: name, speed, cover, sight blocked, concealment |
 | `formations` | WarSim | Formations by key: width, depth, speed, density, all-round, time to form, tags |
 | `modifiers` | WarComputer | Era rules as data: conditions, and what they multiply |
+| `links` | WarComputer | How orders travel: messengers, flags, wires, radio |
 | `scenarios` | WarSim | Battles by id: map, sides, armies |
 | `art` | Front-ends only | How the battle is presented, such as `menu_map: "papyrus"` |
 
@@ -58,6 +59,21 @@ attacker's and target's tags, formations, terrain and morale states, the weapon,
 the aspect, the range, surprise, and the scenario's `conditions`. A list holds
 when any of its entries does. Names that exist nowhere in the packs are errors,
 so typos are caught when the battle loads.
+
+`links` are the ways orders travel. A messenger has a `speed` and a `base_delay`
+and can be taken on the road (`capture_risk`, near enemy blocks); an `instant`
+link (flags, a telegraph, radio) waits out its `base_delay` alone, can need a
+`range` and `needs_line_of_sight`, and can be jammed by enemy blocks with a
+`jammer`, resisted by `jam_resist`. Each block type lists the `links` that reach
+it in order of preference, and the next is tried when one fails. A pack with no
+links has one: a courier.
+
+```ron
+links: {
+    "aide":  (name: "Aide-de-camp", speed: 6, base_delay: 20, capture_risk: 0.2),
+    "flags": (name: "Flags", instant: true, base_delay: 5, range: 1500, needs_line_of_sight: true),
+}
+```
 
 `rules.cohesion` turns on disorder (from marching, running, re-forming and
 formations such as a column), fatigue (from marching, running and fighting;

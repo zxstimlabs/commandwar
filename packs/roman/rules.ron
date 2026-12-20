@@ -46,14 +46,17 @@
             surprise_shock: 0.15,     // ambushes from the woods
         ),
         command: (
-            courier_speed: 5,    // a mounted messenger, m/s
-            courier_delay: 15,   // a spoken order and a trumpet call
             general_sight: 1500, // no telescopes: what a mounted man can see
         ),
         outcome: (
             army_breaks_below: 0.45, // ancient armies collapsed suddenly
         ),
     ),
+
+    // How orders travel (engines/warcomputer/src/links.rs).
+    links: {
+        "messenger": (name: "Mounted messenger", speed: 5, base_delay: 15), // a spoken order
+    },
 
     // Rules of the period, as data (engines/warcomputer/src/modifiers.rs).
     modifiers: {

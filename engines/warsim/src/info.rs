@@ -22,8 +22,19 @@ pub struct BattleInfo {
     pub map: MapInfo,
     /// Every formation in the War Packs, indexed by `FormationId`.
     pub formations: Vec<FormationInfo>,
+    /// Every link in the War Packs, indexed by `LinkId`.
+    pub links: Vec<LinkInfo>,
     pub sides: Vec<SideInfo>,
     pub units: Vec<UnitInfo>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct LinkInfo {
+    pub key: String,
+    pub name: String,
+    /// A signal or a wire: no messenger crosses the map.
+    pub instant: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -113,6 +124,12 @@ impl World {
                 terrain_names: self.era.terrain.iter().map(|t| t.name.clone()).collect(),
                 heights: m.heights.iter().map(|h| h.to_f32()).collect(),
             },
+            links: self
+                .era
+                .links
+                .iter()
+                .map(|l| LinkInfo { key: l.key.clone(), name: l.name.clone(), instant: l.instant })
+                .collect(),
             formations: self
                 .era
                 .formations

@@ -7,6 +7,7 @@ use std::fmt;
 
 use cw_math::{Fx, Vec2};
 use serde::{Deserialize, Serialize};
+use warcomputer::links::LinkDef;
 use warcomputer::modifiers::Modifier;
 use warcomputer::{Rules, WeaponProfile};
 
@@ -55,6 +56,43 @@ impl FormationId {
     pub fn index(self) -> usize {
         self.0 as usize
     }
+}
+
+/// A link, by its place in `Era::links`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct LinkId(pub u8);
+
+impl LinkId {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// A link with its key.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Link {
+    pub key: String,
+    pub def: LinkDef,
+}
+
+impl std::ops::Deref for Link {
+    type Target = LinkDef;
+    fn deref(&self) -> &LinkDef {
+        &self.def
+    }
+}
+
+/// A block that jams the enemy's instant links (radio) around it.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Jammer {
+    /// Metres.
+    pub radius: Fx,
+    /// 0..1: the chance it blocks a message sent or received within its radius,
+    /// before the link's `jam_resist`.
+    pub power: Fx,
 }
 
 /// How a block stands, from the `formations` section: a line, a column, a square,
@@ -139,6 +177,14 @@ pub struct UnitTypeDef {
     /// it has one way of standing, and no formation changes it.
     #[serde(default)]
     pub formations: Vec<String>,
+    /// Keys of the `links` that reach it, in order of preference: when one fails
+    /// or is out of range, the next is tried. The rules' `command.links` when
+    /// left out.
+    #[serde(default)]
+    pub links: Vec<String>,
+    /// Jams the enemy's links around it.
+    #[serde(default)]
+    pub jammer: Option<Jammer>,
     pub men: u32,
     /// Marching speed in m/s.
     pub speed: Fx,
@@ -217,6 +263,8 @@ pub struct UnitType {
     pub weapon: Option<WeaponId>,
     /// The formations it can take up; it starts in the first.
     pub formation_ids: Vec<FormationId>,
+    /// The links that reach it, in order of preference.
+    pub link_ids: Vec<LinkId>,
 }
 
 impl std::ops::Deref for UnitType {
@@ -256,11 +304,14 @@ pub struct Era {
     pub modifiers: Vec<Modifier>,
     /// Weapon keys, indexed by `WeaponId`, for modifiers.
     pub weapon_keys: Vec<String>,
+    /// Indexed by `LinkId`, in key order. A pack with no `links` has one: a
+    /// mounted courier.
+    pub links: Vec<Link>,
 }
 
 impl Era {
-    /// Reads the `rules`, `formations` and `modifiers` (all optional), `weapons`,
-    /// `blocks` and `terrain` sections of merged War Pack content; `section` returns
+    /// Reads the `rules`, `formations`, `modifiers` and `links` (all optional),
+    /// `weapons`, `blocks` and `terrain` sections of merged War Pack content; `section` returns
     /// one as RON text.
     pub fn load(section: impl Fn(&str) -> Option<String>) -> Result<Era, LoadError> {
         let need = |name: &str| section(name).ok_or_else(|| LoadError(format!("the packs have no `{name}` section")));
@@ -281,6 +332,10 @@ impl Era {
                 Some(src) => parse_ron("modifiers", &src)?,
                 None => BTreeMap::new(),
             },
+            match section("links") {
+                Some(src) => parse_ron("links", &src)?,
+                None => BTreeMap::new(),
+            },
         )
     }
 
@@ -291,7 +346,37 @@ impl Era {
         terrain: BTreeMap<String, TerrainDef>,
         formations: BTreeMap<String, FormationDef>,
         modifiers: BTreeMap<String, Modifier>,
+        mut links: BTreeMap<String, LinkDef>,
     ) -> Result<Era, LoadError> {
+        if links.is_empty() {
+            links.insert("courier".into(), LinkDef { name: "Courier".into(), ..LinkDef::default() });
+        }
+        if links.len() > usize::from(u8::MAX) {
+            return err("links: at most 255");
+        }
+        for (key, l) in &links {
+            let share = |v: Fx| v >= Fx::ZERO && v <= Fx::ONE;
+            if (!l.instant && l.speed <= Fx::ZERO) || l.base_delay < Fx::ZERO || l.range.is_some_and(|r| r <= Fx::ZERO)
+            {
+                return err(format!("link {key}: speed and range must be positive; base_delay can't be negative"));
+            }
+            if !share(l.capture_risk) || !share(l.jam_resist) {
+                return err(format!("link {key}: capture_risk and jam_resist must be in 0..1"));
+            }
+        }
+        let link_keys: Vec<&String> = links.keys().collect();
+        let resolve_links = |owner: &str, keys: &[String]| -> Result<Vec<LinkId>, LoadError> {
+            keys.iter()
+                .map(|k| match link_keys.iter().position(|l| *l == k) {
+                    Some(i) => Ok(LinkId(i as u8)),
+                    None => err(format!("{owner}: unknown link {k}")),
+                })
+                .collect()
+        };
+        let mut general_links = resolve_links("rules.command.links", &rules.command.links)?;
+        if general_links.is_empty() {
+            general_links = (0..links.len()).map(|i| LinkId(i as u8)).collect();
+        }
         if formations.len() > usize::from(u8::MAX) {
             return err("formations: at most 255");
         }
@@ -341,9 +426,16 @@ impl Era {
                     None => return err(format!("block {key}: unknown formation {f}")),
                 }
             }
+            if t.jammer.is_some_and(|j| j.radius <= Fx::ZERO || j.power < Fx::ZERO || j.power > Fx::ONE) {
+                return err(format!("block {key}: a jammer needs a positive radius and a power in 0..1"));
+            }
+            let mut link_ids = resolve_links(&format!("block {key}"), &t.links)?;
+            if link_ids.is_empty() {
+                link_ids.clone_from(&general_links);
+            }
             let mut def = t.clone();
             def.charge_distance.get_or_insert(rules.combat.charge_distance);
-            unit_types.push(UnitType { key: key.clone(), def, weapon, formation_ids });
+            unit_types.push(UnitType { key: key.clone(), def, weapon, formation_ids, link_ids });
         }
         if terrain.len() > usize::from(u8::MAX) {
             return err("terrain: at most 255 kinds");
@@ -396,6 +488,15 @@ impl Era {
             formations,
             modifiers: modifiers.into_values().collect(),
             weapon_keys,
+            links: links
+                .into_iter()
+                .map(|(key, mut def)| {
+                    if def.name.is_empty() {
+                        def.name.clone_from(&key);
+                    }
+                    Link { key, def }
+                })
+                .collect(),
         })
     }
 
@@ -421,6 +522,10 @@ impl Era {
 
     pub fn formation_id(&self, key: &str) -> Option<FormationId> {
         self.formations.iter().position(|f| f.key == key).map(|i| FormationId(i as u8))
+    }
+
+    pub fn link(&self, id: LinkId) -> &Link {
+        &self.links[id.index()]
     }
 
     pub fn terrain_id(&self, key: &str) -> Option<TerrainId> {

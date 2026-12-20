@@ -113,7 +113,7 @@ fn orders_ride_with_couriers() {
     let order = Order::Move { to: Vec2::from_int(700, 2200) };
     let ev = w.apply(BLUE, &Command::Order { unit, order }).unwrap();
     let expected = (20.0 + dist / 6.0).ceil() as u32;
-    assert_eq!(ev, vec![Event::OrderSent { side: BLUE, unit, eta: expected }]);
+    assert_eq!(ev, vec![Event::OrderSent { side: BLUE, unit, eta: expected, link: warsim::LinkId(0) }]);
     for _ in 0..expected - 1 {
         w.step();
         assert_eq!(w.unit(unit).order, Order::Hold, "order arrived early at tick {}", w.tick);

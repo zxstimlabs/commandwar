@@ -27,9 +27,12 @@ mod step;
 mod world;
 
 pub use command::{Command, CommandError};
-pub use data::{Era, Formation, FormationId, LoadError, Rect, Scenario, Terrain, TerrainId, UnitType, UnitTypeId};
+pub use data::{
+    Era, Formation, FormationId, Jammer, Link, LinkId, LoadError, Rect, Scenario, Terrain, TerrainId, UnitType,
+    UnitTypeId,
+};
 pub use event::{EndReason, Event};
-pub use info::{BattleInfo, FormationInfo, MapInfo, SideInfo, UnitInfo};
+pub use info::{BattleInfo, FormationInfo, LinkInfo, MapInfo, SideInfo, UnitInfo};
 pub use map::Map;
 pub use perception::{OwnUnit, Perception, SeenEnemy};
 pub use warcomputer::{Losses, MoraleState};

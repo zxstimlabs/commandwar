@@ -14,7 +14,8 @@
 //! - **Cohesion** (`cohesion`): disorder, fatigue and surprise.
 //! - **Movement** (`movement`): slopes, and how fast routing men run.
 //! - **Modifiers** (`modifiers`): era rules written as data in War Packs.
-//! - **Command** (`command`): how long a messenger takes.
+//! - **Links** (`links`): how orders, reports and signals travel, and what can
+//!   stop them.
 //! - **Outcome** (`outcome`): when a unit or an army is finished, and who wins.
 //! - **Odds and power** (`odds`): predictions without randomness, used by WarBrain
 //!   to weigh a fight before taking it.
@@ -30,7 +31,7 @@
 //! without code are [`modifiers::Modifier`]s, its `modifiers` section.
 
 pub mod cohesion;
-pub mod command;
+pub mod links;
 pub mod modifiers;
 mod morale;
 pub mod movement;

@@ -297,8 +297,9 @@ links: {
   alone when the link is instant.
 - **Capture risk** applies when the route passes near the enemy. If a captured
   message is `readable`, it can join the enemy's picture.
-- **Jamming:** a block with the `jammer` capability creates a field that can block
-  links within its radius, resisted by `jam_resist`.
+- **Jamming:** a block with a `jammer` creates a field that can block instant
+  links sent or received within its radius, resisted by `jam_resist`. A
+  messenger rides through.
 - **Emission:** a link that `emits` can reveal the sender's position to enemy
   direction-finding.
 - **Fallback:** each block type and commander lists its links in order of

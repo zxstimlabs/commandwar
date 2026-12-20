@@ -147,8 +147,15 @@ export class Controller {
       case "BattleStarted":
         log("The battle begins.", "info");
         break;
-      case "OrderSent":
-        if (e.side === this.viewer) log(`Messenger sent to ${this.name(e.unit)}: arrives in ${mmss(e.eta)}.`, "quiet");
+      case "OrderSent": {
+        if (e.side !== this.viewer) break;
+        const link = this.info.links[e.link];
+        const how = link.instant ? `Signalled ${this.name(e.unit)} by ${link.name.toLowerCase()}` : `${link.name} sent to ${this.name(e.unit)}`;
+        log(`${how}: arrives in ${mmss(e.eta)}.`, "quiet");
+        break;
+      }
+      case "OrderNotSent":
+        if (e.side === this.viewer) log(`No way to reach ${this.name(e.unit)}: out of range, out of sight or jammed.`, "warn");
         break;
       case "OrderReceived":
         if (e.side === this.viewer) log(`${this.name(e.unit)} received orders.`, "quiet");

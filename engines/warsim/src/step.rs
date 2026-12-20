@@ -93,7 +93,12 @@ impl World {
 
     fn deliver_couriers(&mut self, events: &mut Vec<Event>) {
         let tick = self.tick;
-        let (arrived, riding): (Vec<_>, Vec<_>) = self.couriers.drain(..).partition(|c| c.arrives <= tick);
+        let (taken, riding): (Vec<_>, Vec<_>) =
+            self.couriers.drain(..).partition(|c| c.captured_at.is_some_and(|t| t <= tick));
+        for c in taken {
+            events.push(Event::MessageCaptured { side: c.side, unit: c.unit });
+        }
+        let (arrived, riding): (Vec<_>, Vec<_>) = riding.into_iter().partition(|c| c.arrives <= tick);
         self.couriers = riding;
         for c in arrived {
             let target_gone =

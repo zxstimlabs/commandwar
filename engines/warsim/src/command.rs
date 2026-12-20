@@ -1,9 +1,10 @@
 use std::fmt;
 
-use cw_math::Vec2;
+use cw_math::{Fx, Vec2};
 use serde::{Deserialize, Serialize};
+use warcomputer::links::{Route, Transmission, transmit};
 
-use crate::data::FormationId;
+use crate::data::{FormationId, Link};
 use crate::event::Event;
 use crate::world::{Courier, Message, Order, Phase, SideId, UnitId, World};
 
@@ -77,10 +78,7 @@ impl World {
                 self.check_order(side, &order)?;
                 match self.phase {
                     Phase::Deployment => self.units[unit.index()].order = order,
-                    Phase::Battle => {
-                        let eta = self.send_courier(side, unit, Message::Order(order));
-                        events.push(Event::OrderSent { side, unit, eta });
-                    }
+                    Phase::Battle => events.push(self.send(side, unit, Message::Order(order))),
                     Phase::Ended { .. } => return Err(CommandError::WrongPhase),
                 }
             }
@@ -91,10 +89,7 @@ impl World {
                 }
                 match self.phase {
                     Phase::Deployment => self.units[unit.index()].formation = Some(formation),
-                    Phase::Battle => {
-                        let eta = self.send_courier(side, unit, Message::Form(formation));
-                        events.push(Event::OrderSent { side, unit, eta });
-                    }
+                    Phase::Battle => events.push(self.send(side, unit, Message::Form(formation))),
                     Phase::Ended { .. } => return Err(CommandError::WrongPhase),
                 }
             }
@@ -174,21 +169,65 @@ impl World {
         }
     }
 
-    /// Dispatches a courier and returns its travel time in seconds.
-    fn send_courier(&mut self, side: SideId, unit: UnitId, message: Message) -> u32 {
+    /// Sends a message from the general to a unit over the first of the unit's
+    /// links that gets through.
+    fn send(&mut self, side: SideId, unit: UnitId, message: Message) -> Event {
         let from = self.sides[side.index()].general;
-        let dist = from.distance(self.units[unit.index()].pos);
-        let secs = warcomputer::command::courier_secs(dist, &self.era.rules.command);
-        self.couriers.push(Courier {
-            id: self.next_courier,
-            side,
-            unit,
-            message,
-            from,
-            sent: self.tick,
-            arrives: self.tick + secs,
-        });
-        self.next_courier += 1;
-        secs
+        let era = self.era.clone();
+        for &link in &self.unit_type(unit).link_ids.clone() {
+            let route = self.route(side, from, unit, era.link(link));
+            if let Transmission::Sent { secs, captured } = transmit(era.link(link), &route, &mut self.rng) {
+                self.couriers.push(Courier {
+                    id: self.next_courier,
+                    side,
+                    unit,
+                    message,
+                    from,
+                    sent: self.tick,
+                    arrives: self.tick + secs,
+                    link,
+                    // Taken halfway along the road.
+                    captured_at: captured.then_some(self.tick + secs / 2),
+                });
+                self.next_courier += 1;
+                return Event::OrderSent { side, unit, eta: secs, link };
+            }
+        }
+        Event::OrderNotSent { side, unit }
+    }
+
+    /// Measures a message's route from `from` to `unit` for `link`: only what the
+    /// link can be stopped by.
+    fn route(&self, side: SideId, from: Vec2, unit: UnitId, link: &Link) -> Route {
+        let to = self.unit(unit).pos;
+        let command = &self.era.rules.command;
+        let line_of_sight = link.needs_line_of_sight
+            && self.map.line_of_sight(from, command.general_eye, to, self.unit_type(unit).eye_height);
+        let enemies = || self.units.iter().filter(|u| u.side != side && u.fighting());
+        let exposure = if link.capture_risk > Fx::ZERO && !link.instant {
+            // Share of points along the road within reach of an enemy block.
+            let near = command.capture_distance;
+            let samples = (from.distance(to) / 100).floor_int().clamp(1, 32);
+            let exposed = (0..=samples)
+                .filter(|&k| {
+                    let p = from.lerp(to, Fx::from_int(k) / samples);
+                    enemies().any(|e| e.pos.distance_sq(p) <= near * near)
+                })
+                .count();
+            Fx::from_int(exposed as i64) / (samples + 1)
+        } else {
+            Fx::ZERO
+        };
+        let jamming = if !link.instant {
+            Fx::ZERO
+        } else {
+            enemies()
+                .filter_map(|e| self.era.unit_type(e.kind).jammer.map(|j| (e.pos, j)))
+                .filter(|(p, j)| p.distance_sq(from) <= j.radius * j.radius || p.distance_sq(to) <= j.radius * j.radius)
+                .map(|(_, j)| j.power)
+                .max()
+                .unwrap_or(Fx::ZERO)
+        };
+        Route { distance: from.distance(to), line_of_sight, exposure, jamming }
     }
 }

@@ -6,7 +6,7 @@ use warcomputer::cohesion::Cohesion;
 use warcomputer::modifiers::{Attack, Effects, Party, Situation, effects};
 use warcomputer::{Aspect, Losses, MoraleState, morale_cap};
 
-use crate::data::{Era, Formation, FormationId, LoadError, Rect, Scenario, UnitType, UnitTypeId};
+use crate::data::{Era, Formation, FormationId, LinkId, LoadError, Rect, Scenario, UnitType, UnitTypeId};
 use crate::map::Map;
 
 /// Battle time per tick. The host decides how many ticks to run per real second.
@@ -145,7 +145,7 @@ pub struct Side {
     pub aggression: Option<Fx>,
 }
 
-/// A messenger carrying an order from the general to a unit.
+/// A message on its way from the general to a unit, over one of the pack's links.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Courier {
     pub id: u32,
@@ -155,6 +155,9 @@ pub struct Courier {
     pub from: Vec2,
     pub sent: u32,
     pub arrives: u32,
+    pub link: LinkId,
+    /// The enemy takes the messenger at this tick, and the message never arrives.
+    pub captured_at: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -399,8 +402,12 @@ impl World {
         self.couriers.iter().filter(move |c| c.unit == unit)
     }
 
-    /// Where a courier is now, between the general and its unit.
+    /// Where a courier is now, between the general and its unit. A message over
+    /// an instant link is already at its unit, waiting out the link's delay.
     pub fn courier_pos(&self, c: &Courier) -> Vec2 {
+        if self.era.link(c.link).instant {
+            return self.unit(c.unit).pos;
+        }
         let span = c.arrives.saturating_sub(c.sent).max(1);
         let t = Fx::from_int(i64::from(self.tick.saturating_sub(c.sent))) / i64::from(span);
         c.from.lerp(self.unit(c.unit).pos, t.clamp01())
@@ -447,6 +454,14 @@ impl World {
         for c in &self.couriers {
             h.write_u64(u64::from(c.unit.0));
             h.write_u64(u64::from(c.arrives));
+            // Written only when they can differ, so battles with one link and no
+            // captures keep their checksums.
+            if self.era.links.len() > 1 {
+                h.write_u64(u64::from(c.link.0));
+            }
+            if let Some(t) = c.captured_at {
+                h.write_u64(u64::from(t) | 1 << 40);
+            }
         }
         h.write_u64(self.rng.fingerprint());
         h.finish()

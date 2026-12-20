@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use warcomputer::MoraleState;
 
+use crate::data::LinkId;
 use crate::world::{Gone, SideId, UnitId};
 
 /// Something worth telling the players about. Front-ends turn these into the
@@ -13,11 +14,23 @@ pub enum Event {
         side: SideId,
     },
     BattleStarted,
-    /// A courier rode off; `eta` is the travel time in seconds.
+    /// A message went out; `eta` is its travel time in seconds.
     OrderSent {
         side: SideId,
         unit: UnitId,
         eta: u32,
+        link: LinkId,
+    },
+    /// None of the unit's links could reach it: out of range, out of sight or
+    /// jammed.
+    OrderNotSent {
+        side: SideId,
+        unit: UnitId,
+    },
+    /// The enemy took the messenger on the road (`side` sent it).
+    MessageCaptured {
+        side: SideId,
+        unit: UnitId,
     },
     OrderReceived {
         side: SideId,
