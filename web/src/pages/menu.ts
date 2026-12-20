@@ -1,11 +1,7 @@
-// The start menu, laid over a detailed map of a whole region drawn in the style
-// of the chosen battle's era. Panels open by address (#battle, #watch, #how,
-// #about), so the browser's back button closes them.
-import "../theme.css";
-import "../menu.css";
+// Menu panels are addressable by hash so browser navigation works.
 import { BATTLES, type BattleDef, battleUrl } from "../battles";
 import type { BattleInfo } from "../generated/BattleInfo";
-import { drawTheatre } from "../menu/theatre-map";
+import { initTheatre } from "../menu/theatre-map";
 import init, { Battle } from "../wasm-pkg/cw_wasm.js";
 
 interface Entry {
@@ -18,7 +14,7 @@ type Panel = (typeof PANELS)[number];
 
 const $ = (id: string) => document.getElementById(id)!;
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const canvas = $("warmap") as HTMLCanvasElement;
+const setPanelMap = initTheatre();
 const panelEl = $("panel");
 
 let entries: Entry[] = [];
@@ -43,30 +39,18 @@ function currentPanel(): Panel | null {
   return (PANELS as readonly string[]).includes(h) ? (h as Panel) : null;
 }
 
-// --- The map ------------------------------------------------------------------
-
-let drawn = "";
-function drawMap() {
-  const e = entries[selected];
-  if (!e) return;
-  const dpr = Math.min(devicePixelRatio || 1, 2);
-  const key = [e.def.map, innerWidth, innerHeight, dpr].join();
-  if (key === drawn) return;
-  drawn = key;
-  canvas.width = Math.round(innerWidth * dpr);
-  canvas.height = Math.round(innerHeight * dpr);
-  drawTheatre(canvas, e.def.map);
-}
-
-/** Changes the map with a short fade, when a battle of another era is chosen. */
-let fade = 0;
-function showMap() {
-  clearTimeout(fade);
-  canvas.classList.add("out");
-  fade = window.setTimeout(() => {
-    drawMap();
-    canvas.classList.remove("out");
-  }, 160);
+const fullscreen = $("fullscreen");
+if (document.fullscreenEnabled) {
+  fullscreen.hidden = false;
+  fullscreen.title = "Enter fullscreen";
+  fullscreen.onclick = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void document.documentElement.requestFullscreen();
+  };
+  document.addEventListener("fullscreenchange", () => {
+    fullscreen.title = document.fullscreenElement ? "Exit fullscreen" : "Enter fullscreen";
+    fullscreen.setAttribute("aria-label", fullscreen.title);
+  });
 }
 
 // --- Panels -------------------------------------------------------------------
@@ -146,19 +130,25 @@ const ABOUT = `<h2>About</h2>
 
 function renderPanel() {
   const panel = currentPanel();
-  for (const a of document.querySelectorAll<HTMLAnchorElement>("#nav a")) {
-    if (a.dataset.panel === panel) a.setAttribute("aria-current", "page");
-    else a.removeAttribute("aria-current");
-  }
+  const opening = panelEl.hidden && panel !== null;
+  document.body.classList.toggle("in-panel", panel !== null);
   panelEl.hidden = panel === null;
-  if (panel === "battle" || panel === "watch") panelEl.innerHTML = battlePanel(panel === "watch");
-  else if (panel === "how") panelEl.innerHTML = HOW;
-  else if (panel === "about") panelEl.innerHTML = ABOUT;
-  else panelEl.innerHTML = "";
+  const setup = panel === "battle" || panel === "watch";
+  setPanelMap(panel !== null, setup ? entries[selected].def.map : undefined);
+  const content = $("content");
+  if (setup) content.innerHTML = battlePanel(panel === "watch");
+  else if (panel === "how") content.innerHTML = HOW;
+  else if (panel === "about") content.innerHTML = ABOUT;
+  else content.innerHTML = "";
+  if (opening) {
+    panelEl.scrollTop = 0;
+    $("back").focus();
+  }
 }
 
 function go() {
   const panel = currentPanel();
+  if (!entries.length) return;
   if (panel !== "battle" && panel !== "watch") return;
   const raw = (document.getElementById("seed") as HTMLInputElement | null)?.value.trim() ?? "";
   const seed = /^\d+$/.test(raw) ? Number(raw) >>> 0 : undefined;
@@ -172,11 +162,9 @@ panelEl.addEventListener("click", (ev) => {
   if (t.dataset.i !== undefined) {
     const i = Number(t.dataset.i);
     if (i !== selected) {
-      const era = entries[selected].def.map;
       selected = i;
       side = 0;
       renderPanel();
-      if (entries[i].def.map !== era) showMap();
     }
   } else if (t.dataset.side !== undefined) {
     side = Number(t.dataset.side);
@@ -196,18 +184,11 @@ document.addEventListener("keydown", (ev) => {
   }
 });
 
-addEventListener("hashchange", renderPanel);
-let resizing = 0;
-addEventListener("resize", () => {
-  clearTimeout(resizing);
-  resizing = window.setTimeout(drawMap, 150);
-});
-
 load()
   .then((loaded) => {
     entries = loaded;
     renderPanel();
-    drawMap();
+    addEventListener("hashchange", renderPanel);
     document.body.classList.add("ready");
   })
   .catch((err) => {

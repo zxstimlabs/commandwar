@@ -3,7 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CommandWar</title>
+    <title>Command War</title>
+    <link rel="icon" href="/src/menu/logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/src/theme.css" />
+    <link rel="stylesheet" href="/src/menu.css" />
     <meta
       name="description"
       content="A real-time battle game across the eras of history, played as the general. Free and open source."
@@ -22,27 +25,82 @@
     </script>
   </head>
   <body class="menu">
-    <canvas id="warmap" aria-hidden="true"></canvas>
-    <div id="layout">
-      <aside id="column">
-        <h1 class="wordmark">CommandWar</h1>
-        <p class="tagline">
-          Command armies across the eras of history. You see only what your soldiers can see, and every order rides out
-          by messenger.
-        </p>
-        <nav id="nav" aria-label="Main menu">
-          <a href="#battle" data-panel="battle">New battle</a>
-          <a href="#watch" data-panel="watch">Watch a battle</a>
-          <a href="#how" data-panel="how">How to play</a>
-          <a href="#about" data-panel="about">About</a>
-        </nav>
-        <footer>
-          <span>Early prototype</span>
-          <a href="https://github.com/zxstimlabs/commandwar" target="_blank" rel="noopener">Source on GitHub</a>
-        </footer>
-      </aside>
-      <section id="panel" hidden></section>
+    <div id="warmap" aria-hidden="true">
+      <img class="visible" src="/src/menu/table.jpg" alt="" fetchpriority="high" />
     </div>
+    <div class="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+    <main id="layout">
+      <div id="column">
+        <img class="logo" src="/src/menu/logo.svg" alt="" />
+        <h1 class="wordmark">Command <span>War</span></h1>
+        <div class="ornament" aria-hidden="true"><i></i></div>
+        <nav id="nav" aria-label="Main menu">
+          <a href="#battle" data-panel="battle">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <path d="m6 25 18-18 5-2-2 5-18 18M5 19l9 9M3 29l5-5M3 27l2 2M12 16l-7-7-1-5 5 1 7 7m4 5 6 6-3 3-6-6M18 28l9-9m-3 5 5 5m-2 0 2-2"/>
+            </svg>
+            New battle
+          </a>
+          <a href="#watch" data-panel="watch">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <path d="M2 16Q16-3 30 16 16 35 2 16Z"/><circle cx="16" cy="16" r="6.5"/>
+              <circle cx="16" cy="16" r="2.7" fill="currentColor" stroke="none"/>
+            </svg>
+            Watch a battle
+          </a>
+          <a href="#how" data-panel="how">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <path d="M16 9Q11 5 3 6v18q8-1 13 3 5-4 13-3V6Q21 5 16 9v18M7 11q3 0 6 1m-6 3q3 0 6 1m-6 3q3 0 6 1m12-9q-3 0-6 1m6 3q-3 0-6 1m6 3q-3 0-6 1"/>
+            </svg>
+            How to play
+          </a>
+          <a href="#about" data-panel="about">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <circle cx="16" cy="16" r="12"/><path d="M13 14h3v9m-3 0h6"/><circle cx="16" cy="9.5" r="1.5" fill="currentColor" stroke="none"/>
+            </svg>
+            About
+          </a>
+        </nav>
+      </div>
+      <section id="panel" hidden>
+        <a id="back" href="#" aria-label="Back to main menu">Main menu</a>
+        <div id="content"></div>
+      </section>
+    </main>
+
+    <div id="tools">
+      <button id="playback" aria-label="Pause map rotation">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+          <path class="pause" d="M7 5h3v14H7zm7 0h3v14h-3z"/>
+          <path class="play" d="M7 4v16l13-8z"/>
+        </svg>
+      </button>
+      <button id="fullscreen" aria-label="Enter fullscreen" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
+          <path class="expand" d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>
+          <path class="shrink" d="M4 10h6V4m4 0v6h6m0 4h-6v6m-4 0v-6H4"/>
+        </svg>
+      </button>
+    </div>
+    <section id="atlas" aria-label="Maps through history">
+      <div id="period"></div>
+      <div id="era"></div>
+      <div class="timeline">
+        <button id="prev" aria-label="Previous era"></button>
+        <div id="markers"></div>
+        <button id="next" aria-label="Next era"></button>
+      </div>
+    </section>
+    <footer>
+      <span>Early prototype</span>
+      <a href="https://github.com/zxstimlabs/commandwar" target="_blank" rel="noopener">
+        Source on GitHub
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true">
+          <path d="M2 10l8-8M3 2h7v7"/>
+        </svg>
+      </a>
+    </footer>
     <p id="status" role="status">Unrolling the maps…</p>
     <script type="module" src="/src/pages/menu.ts"></script>
   </body>

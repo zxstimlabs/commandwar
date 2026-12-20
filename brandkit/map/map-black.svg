@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144" viewBox="0 0 144 144" role="img">
+  <title>Command War</title>
+  <rect width="144" height="144" fill="#000"/>
+  <g transform="translate(12 16)">
+  <g transform="rotate(-30 60 56)" fill="none" stroke="#000" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#fff" stroke-width="3" d="M12 22 44 30 76 20 108 28V90L76 82 44 92 12 84Z"/>
+    <path stroke-width="3" d="M44 30V46M44 76V92M76 20V36M76 66V82"/>
+    <path stroke-width="4" d="M18 49 25 36 32 49M30 45l4-6 5 10"/>
+    <path stroke-width="5" d="M22 73Q33 59 46 60"/>
+    <path fill="#000" stroke-width="2" d="M57 61 44 53 42 67Z"/>
+    <path stroke-width="5" stroke-linecap="butt" stroke-dasharray="10 4" d="M65 50Q85 56 99 38"/>
+    <path stroke-width="5" d="M74 43 65 50 72 59"/>
+    <path stroke-width="4" d="M83 71C89 60 94 78 101 66"/>
+  </g>
+  </g>
+</svg>
