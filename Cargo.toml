@@ -5,6 +5,7 @@ members = [
     "engines/warcomputer",
     "engines/warsim",
     "crates/math",
+    "crates/pack",
     "crates/game",
     "crates/wasm",
     "crates/cli",

@@ -50,6 +50,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cw-pack"
+version = "0.1.0"
+
+[[package]]
 name = "cw-wasm"
 version = "0.1.0"
 dependencies = [

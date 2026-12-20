@@ -1,0 +1,11 @@
+[package]
+name = "cw-pack"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# No dependencies: War Packs load the same way in the browser, the CLI and a
+# desktop build.
+[dependencies]
