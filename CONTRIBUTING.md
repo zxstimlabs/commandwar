@@ -44,7 +44,7 @@ with `bun run types` (in `web/`) and commit the result.
 ## Rules for the simulation
 
 Battles must play out identically on every machine, for replays and multiplayer.
-Code in `crates/math`, `crates/sim`, `engines/warcomputer` and `engines/warbrain`
+Code in `crates/math`, `engines/warcomputer`, `engines/warsim` and `engines/warbrain`
 must follow these rules:
 
 - **No floating point.** Use the fixed-point `Fx` type from `cw-math`.

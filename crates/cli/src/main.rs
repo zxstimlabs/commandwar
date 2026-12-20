@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Instant;
 
 use cw_game::Game;
-use cw_sim::{Event, MoraleState, Phase, SideId, World};
+use warsim::{Event, MoraleState, Phase, SideId, World};
 
 struct Args {
     era: PathBuf,
@@ -216,7 +216,7 @@ fn trace(era: &str, scenario: &str, seed: u64, every_min: u32) {
             break;
         }
     }
-    let name = |w: &World, id: cw_sim::UnitId| {
+    let name = |w: &World, id: warsim::UnitId| {
         let u = w.unit(id);
         format!("{} ({})", u.name, w.side(u.side).name)
     };

@@ -19,7 +19,7 @@ mod general;
 pub use assess::{Sized, attack_score};
 pub use general::{GeneralAi, Personality};
 
-use cw_sim::{Command, Perception};
+use warsim::{Command, Perception};
 
 /// Anything that can command a side.
 pub trait Commander: Send {

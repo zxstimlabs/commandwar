@@ -9,5 +9,5 @@ publish.workspace = true
 [dependencies]
 warbrain = { version = "0.1.0", path = "../../engines/warbrain" }
 cw-math = { version = "0.1.0", path = "../math" }
-cw-sim = { version = "0.1.0", path = "../sim" }
+warsim = { version = "0.1.0", path = "../../engines/warsim" }
 serde = { version = "1.0.230", features = ["derive"] }

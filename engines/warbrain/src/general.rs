@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use cw_math::{Fx, Rng, Vec2};
-use cw_sim::{Command, Order, OwnUnit, Perception, Phase, SeenEnemy, UnitClass, UnitId};
 use warcomputer::MoraleState;
+use warsim::{Command, Order, OwnUnit, Perception, Phase, SeenEnemy, UnitClass, UnitId};
 
 use crate::Commander;
 use crate::assess::{Sized, attack_score, guess_morale};
@@ -264,7 +264,7 @@ fn best_gun_position(view: &Perception, current: Vec2, taken: &[Vec2]) -> Option
             if taken.iter().any(|t| t.distance(p) < Fx::from_int(150)) {
                 continue;
             }
-            if view.map.terrain_at(p) != cw_sim::TerrainKind::Open {
+            if view.map.terrain_at(p) != warsim::TerrainKind::Open {
                 continue;
             }
             // Height, plus a clear line of fire 800 m towards the enemy.

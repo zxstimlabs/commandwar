@@ -1,6 +1,8 @@
-//! # Battle simulation
+//! # WarSim: the battle
 //!
-//! The world a battle happens in: the map (ground cover, elevation, line of sight),
+//! One of the game's three engines, with WarComputer (the rules) and WarBrain (the
+//! commanders). It holds the whole true state of one battle and advances it one
+//! tick at a time: the map (ground cover, elevation, line of sight),
 //! the armies, orders carried by couriers, movement, spotting and the tick loop. It
 //! calls WarComputer, the combat engine (`warcomputer`), to resolve fighting and
 //! exposes a `Perception` per side for WarBrain, the AI engine (`warbrain`), to read.

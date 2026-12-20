@@ -1,5 +1,5 @@
 use cw_math::{Fx, Vec2};
-use cw_sim::{Command, Event, Order, SideId, UnitId, World};
+use warsim::{Command, Event, Order, SideId, UnitId, World};
 
 const ERA: &str = include_str!("../../../data/eras/roman.ron");
 const BROOK: &str = include_str!("../../../data/scenarios/the_brook.ron");

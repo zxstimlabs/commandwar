@@ -2,9 +2,9 @@
 //! match the rules that will resolve the fight.
 
 use cw_math::{Fx, Vec2};
-use cw_sim::{Perception, UnitClass, UnitTypeId};
 use warcomputer::odds::{self, Force};
 use warcomputer::{Aspect, MoraleState};
+use warsim::{Perception, UnitClass, UnitTypeId};
 
 /// What the AI knows about a unit, own or enemy, for weighing a fight.
 #[derive(Clone, Copy, Debug)]

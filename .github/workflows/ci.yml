@@ -1,5 +1,5 @@
 # Every push and pull request: lint and test the Rust workspace (WarComputer,
-# WarBrain, the sim), build the WebAssembly and the site, and dry-run the deploy.
+# WarSim, WarBrain), build the WebAssembly and the site, and dry-run the deploy.
 # Pushes to main then deploy the site to the commandwar Worker on Cloudflare.
 #
 # Only the deploy job can read the Cloudflare token. It is an environment secret
@@ -78,7 +78,7 @@ jobs:
         run: cargo test --workspace --release
       - name: TypeScript types match the Rust definitions
         run: |
-          cargo test -q -p cw-sim --features ts --lib export_typescript
+          cargo test -q -p warsim --features ts --lib export_typescript
           git diff --exit-code -- web/src/generated
 
       # --- Web build ---------------------------------------------------------

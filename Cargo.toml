@@ -3,8 +3,8 @@ resolver = "3"
 members = [
     "engines/warbrain",
     "engines/warcomputer",
+    "engines/warsim",
     "crates/math",
-    "crates/sim",
     "crates/game",
     "crates/wasm",
     "crates/cli",

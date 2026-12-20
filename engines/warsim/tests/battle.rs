@@ -1,5 +1,5 @@
 use cw_math::{Fx, Vec2};
-use cw_sim::{Command, CommandError, Event, Order, Phase, SideId, UnitId, World};
+use warsim::{Command, CommandError, Event, Order, Phase, SideId, UnitId, World};
 
 const ERA: &str = include_str!("../../../data/eras/napoleonic.ron");
 const RIDGE: &str = include_str!("../../../data/scenarios/the_ridge.ron");

@@ -5,8 +5,8 @@
 //! Every accepted command is logged with its tick, so seed + log is a full replay;
 //! the same log is what lockstep multiplayer will exchange.
 
-use cw_sim::{Command, CommandError, Event, Phase, SideId, World};
 use warbrain::{Commander, GeneralAi, Personality};
+use warsim::{Command, CommandError, Event, Phase, SideId, World};
 
 /// One accepted command, for replays.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

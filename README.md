@@ -45,12 +45,16 @@ play the other army and `spectate=1` to watch the AI fight itself.
 
 ## The engines
 
-Two engines do the work, written in Rust so the same code runs in the browser
-(through WebAssembly) and, later, in a desktop game:
+Three engines do the work, written in Rust so the same code runs in the browser
+(through WebAssembly) and, later, in a desktop game. The design they are growing
+into is in [docs/specifications.md](docs/specifications.md).
 
-- **WarComputer** (`engines/warcomputer`) is the combat engine. It resolves fire,
+- **WarComputer** (`engines/warcomputer`) holds the rules. It resolves fire,
   melee, charges and pursuit into killed, wounded and captured, tracks morale, and
   predicts odds and combat power. It knows nothing about maps or orders.
+- **WarSim** (`engines/warsim`) is the battle itself: the map, line of sight,
+  movement, orders carried by messengers and the tick loop. It holds the true
+  state and asks WarComputer for every outcome.
 - **WarBrain** (`engines/warbrain`) is the AI general. It sees only what its army
   can see and gives the same orders a player can, with the same messenger delays.
   It judges fights with WarComputer's odds.
@@ -60,7 +64,6 @@ Around them:
 | Path | What it is |
 | --- | --- |
 | `crates/math` | Fixed-point numbers, vectors and a seeded random number generator |
-| `crates/sim` | The battle world: map, line of sight, movement, orders, the tick loop |
 | `crates/game` | Runs a battle with WarBrain commanders and records the command log |
 | `crates/wasm` | WebAssembly bindings for the browser |
 | `crates/cli` | Headless AI-against-AI battle runner for balance work |
