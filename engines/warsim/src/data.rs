@@ -218,6 +218,10 @@ pub struct UnitTypeDef {
     pub armor: Fx,
     /// Sight range in metres.
     pub sight: Fx,
+    /// 0..1: how well it judges what it sees. Scouts and light cavalry judge well,
+    /// line infantry badly.
+    #[serde(default = "scouting")]
+    pub scouting: Fx,
     /// Eye height in metres (mounted troops see farther over hedges and crests).
     #[serde(default = "two")]
     pub eye_height: Fx,
@@ -643,6 +647,10 @@ impl Scenario {
         }
         Ok(Scenario { def, map })
     }
+}
+
+fn scouting() -> Fx {
+    Fx::ratio(3, 10)
 }
 
 fn one() -> Fx {

@@ -23,7 +23,7 @@ worker.onmessage = async (e: MessageEvent<FromWorker>) => {
     const { info } = msg;
     document.title = `${info.name} · CommandWar`;
     const hud = new Hud(info.name, info.era, info.description, info.army_breaks_below);
-    const view = await BattleView.create(document.getElementById("map")!, info, viewer, msg.unitFields, msg.courierFields);
+    const view = await BattleView.create(document.getElementById("map")!, info, viewer, msg.unitFields, msg.contactFields, msg.courierFields);
     controller = new Controller(view, worker, info, viewer, hud);
     document.getElementById("loading")?.remove();
     hud.log(0, `${info.name}. Seed ${seed}.`, "quiet");

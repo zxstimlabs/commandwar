@@ -1,19 +1,24 @@
-// The battle map: a camera over the terrain, with units, couriers, orders, fire
-// and fog drawn on top. It only draws; input and HUD live elsewhere.
+// The battle map: a camera over the terrain, with your blocks, enemy contacts,
+// couriers, orders, fire and fog drawn on top. It only draws; input and HUD live
+// elsewhere. It is shown only your side's picture: enemies are contacts, judged
+// from a distance and aging once out of sight.
 import { Application, Container, Graphics, Sprite, Text, Texture } from "pixi.js";
 import type { BattleInfo } from "../generated/BattleInfo";
-import type { UnitInfo } from "../generated/UnitInfo";
 import { fieldIndex } from "../protocol";
 import { FOG_SCALE, FogCanvas, Heights, TERRAIN_MPP, paintTerrain } from "./terrain";
 
 export const UNIT_FIELDS = [
-  "x", "y", "fx", "fy", "men", "morale", "state", "gone", "side", "visible",
+  "x", "y", "fx", "fy", "men", "morale", "state", "gone",
   "order", "ox", "oy", "target", "eta", "fire", "melee", "elev", "routed", "ammo", "form",
   "disorder", "fatigue",
+] as const;
+export const CONTACT_FIELDS = [
+  "id", "side", "x", "y", "fx", "fy", "err", "type", "conf", "lo", "hi", "state", "form", "age", "sight", "lost", "fire",
 ] as const;
 export const COURIER_FIELDS = ["x", "y", "unit", "order", "ox", "oy", "eta"] as const;
 export type UnitField = (typeof UNIT_FIELDS)[number];
 export type CourierField = (typeof COURIER_FIELDS)[number];
+export type ContactField = (typeof CONTACT_FIELDS)[number];
 
 export const STATE_NAMES = ["Steady", "Shaken", "Wavering", "Routing"] as const;
 export const ROUTING = 3;
@@ -31,6 +36,33 @@ export class UnitTable {
   }
 }
 
+/** One frame of the enemy contacts in your picture, looked up by contact id. */
+export class ContactTable {
+  private readonly rows = new Map<number, number>();
+  constructor(
+    readonly data: Float32Array,
+    readonly idx: Record<ContactField, number>,
+    readonly stride: number,
+  ) {
+    for (let r = 0; r + stride <= data.length; r += stride) this.rows.set(data[r + idx.id], r);
+  }
+  ids(): IterableIterator<number> {
+    return this.rows.keys();
+  }
+  has(id: number): boolean {
+    return this.rows.has(id);
+  }
+  get(id: number, f: ContactField): number {
+    const r = this.rows.get(id);
+    return r === undefined ? NaN : this.data[r + this.idx[f]];
+  }
+}
+
+/** A contact's type as judged, with a question mark when unsure. */
+export function guessedType(info: BattleInfo, type: number, conf: number): string {
+  return `${info.types[type]?.name ?? "Unknown troops"}${conf < 0.8 ? "?" : ""}`;
+}
+
 export interface Courier {
   x: number;
   y: number;
@@ -44,6 +76,8 @@ export interface Courier {
 export interface DrawState {
   prev: UnitTable;
   curr: UnitTable;
+  prevContacts: ContactTable;
+  contacts: ContactTable;
   /** 0..1 between prev and curr. */
   alpha: number;
   couriers: Courier[];
@@ -54,6 +88,8 @@ export interface DrawState {
   selected: Set<number>;
   generalSelected: boolean;
   hover: number | null;
+  hoverContact: number | null;
+  inspectContact: number | null;
   /** Deployment drag: unit id → preview position. */
   dragging: Map<number, { x: number; y: number }>;
   box: { x0: number; y0: number; x1: number; y1: number } | null;
@@ -88,12 +124,13 @@ class UnitSprite {
   private key = "";
 
   constructor(
-    readonly info: UnitInfo,
+    text: string,
+    readonly tags: string[],
     readonly color: number,
     readonly own: boolean,
   ) {
     this.name = new Text({
-      text: own ? info.name : info.type_name,
+      text,
       style: { fontFamily: "system-ui, sans-serif", fontSize: 11, fill: 0x1b1d22, fontWeight: own ? "600" : "400" },
       resolution: 2,
     });
@@ -124,9 +161,9 @@ class UnitSprite {
     const sx = Math.min(w, d * 2.2) / 2;
     const sy = d / 2 - 1;
     // NATO-style symbols chosen by the block's tags, until War Packs bring their own art.
-    if (this.info.tags.includes("artillery")) {
+    if (this.tags.includes("artillery")) {
       g.circle(0, 2, Math.min(d, w) * 0.22).fill({ color: 0xf4f1e8, alpha: routing ? 0.5 : 0.95 });
-    } else if (this.info.tags.includes("mounted")) {
+    } else if (this.tags.includes("mounted")) {
       g.moveTo(-sx, sy).lineTo(sx, -sy + 3).stroke(s);
     } else {
       g.moveTo(-sx, -sy + 3).lineTo(sx, sy).moveTo(-sx, sy).lineTo(sx, -sy + 3).stroke(s);
@@ -163,29 +200,32 @@ export class BattleView {
   private readonly screen = new Graphics();
   private readonly sprites: UnitSprite[];
   private readonly colors: number[];
+  /** Enemy contacts by id, redrawn when their judged type changes. */
+  private readonly contactSprites = new Map<number, { sprite: UnitSprite; type: number; conf: boolean }>();
+  /** Areas of uncertainty around contacts out of sight. */
+  private readonly doubt = new Graphics();
   readonly unitIdx: Record<UnitField, number>;
+  readonly contactIdx: Record<ContactField, number>;
   readonly courierIdx: Record<CourierField, number>;
   /** Floats per row in the worker's buffers. */
   readonly unitStride: number;
+  readonly contactStride: number;
   readonly courierStride: number;
-  /** Last known positions of enemies that went out of sight. */
-  private readonly ghosts = new Map<
-    number,
-    { x: number; y: number; fx: number; fy: number; form: number; tick: number }
-  >();
-  private ghostLayer = new Graphics();
 
   private constructor(
     app: Application,
     readonly info: BattleInfo,
     readonly viewer: number,
     unitFields: string[],
+    contactFields: string[],
     courierFields: string[],
   ) {
     this.app = app;
     this.unitIdx = fieldIndex(unitFields, UNIT_FIELDS);
+    this.contactIdx = fieldIndex(contactFields, CONTACT_FIELDS);
     this.courierIdx = fieldIndex(courierFields, COURIER_FIELDS);
     this.unitStride = unitFields.length;
+    this.contactStride = contactFields.length;
     this.courierStride = courierFields.length;
     this.heights = new Heights(info.map);
     this.colors = info.sides.map((s) => hex(s.color));
@@ -200,17 +240,24 @@ export class BattleView {
     this.fogSprite.scale.set(info.map.cell / FOG_SCALE);
 
     this.sprites = info.units.map((u) => {
-      const s = new UnitSprite(u, this.colors[u.side], u.side === viewer);
+      const s = new UnitSprite(u.name, u.tags, this.colors[u.side], true);
       this.unitLayer.addChild(s.body);
       this.labelLayer.addChild(s.label);
       return s;
     });
 
-    this.world.addChild(terrain, this.zones, this.fogSprite, this.ghostLayer, this.orders, this.fire, this.unitLayer, this.markers, this.labelLayer);
+    this.world.addChild(terrain, this.zones, this.fogSprite, this.doubt, this.orders, this.fire, this.unitLayer, this.markers, this.labelLayer);
     app.stage.addChild(this.world, this.screen);
   }
 
-  static async create(el: HTMLElement, info: BattleInfo, viewer: number, unitFields: string[], courierFields: string[]) {
+  static async create(
+    el: HTMLElement,
+    info: BattleInfo,
+    viewer: number,
+    unitFields: string[],
+    contactFields: string[],
+    courierFields: string[],
+  ) {
     const app = new Application();
     await app.init({
       resizeTo: el,
@@ -220,7 +267,7 @@ export class BattleView {
       resolution: Math.min(window.devicePixelRatio || 1, 2),
     });
     el.appendChild(app.canvas);
-    const view = new BattleView(app, info, viewer, unitFields, courierFields);
+    const view = new BattleView(app, info, viewer, unitFields, contactFields, courierFields);
     view.fit();
     return view;
   }
@@ -267,29 +314,44 @@ export class BattleView {
     return this.info.units[i].depth * (this.info.formations[form]?.depth ?? 1);
   }
 
-  /** The unit under a world point, among those `accept` allows. */
-  unitAt(t: UnitTable, wx: number, wy: number, accept: (i: number) => boolean, slop = 6 / this.zoom): number | null {
+  /** A contact's width and depth in metres, by its judged type and strength. */
+  contactSize(c: ContactTable, id: number): { w: number; d: number } {
+    const t = this.info.types[c.get(id, "type")];
+    const f = this.info.formations[c.get(id, "form")];
+    const men = (c.get(id, "lo") + c.get(id, "hi")) / 2;
+    return {
+      w: (t?.frontage ?? 100) * (f?.frontage ?? 1) * Math.max(0.35, Math.min(1, men / (t?.men ?? men))),
+      d: (t?.depth ?? 20) * (f?.depth ?? 1),
+    };
+  }
+
+  /** Your block under a world point. */
+  unitAt(t: UnitTable, wx: number, wy: number, slop = 6 / this.zoom): number | null {
     let best: number | null = null;
     let bestD = Infinity;
     for (let i = 0; i < this.info.units.length; i++) {
-      if (!accept(i) || t.get(i, "gone") > 0 || t.get(i, "visible") === 0) continue;
-      const x = t.get(i, "x");
-      const y = t.get(i, "y");
-      const fx = t.get(i, "fx");
-      const fy = t.get(i, "fy");
-      // Local frame: front is -y. Right vector = (-fy, fx).
-      const dx = wx - x;
-      const dy = wy - y;
-      const along = dx * -fy + dy * fx;
-      const back = -(dx * fx + dy * fy);
+      if (t.get(i, "gone") > 0) continue;
       const w = this.unitWidth(i, t.get(i, "men"), t.get(i, "form")) / 2 + slop;
       const d = this.unitDepth(i, t.get(i, "form")) / 2 + slop;
-      if (Math.abs(along) <= w && Math.abs(back) <= d) {
-        const dist = dx * dx + dy * dy;
-        if (dist < bestD) {
-          bestD = dist;
-          best = i;
-        }
+      const dist = hit(wx, wy, t.get(i, "x"), t.get(i, "y"), t.get(i, "fx"), t.get(i, "fy"), w, d);
+      if (dist < bestD) {
+        bestD = dist;
+        best = i;
+      }
+    }
+    return best;
+  }
+
+  /** The enemy contact under a world point. */
+  contactAt(c: ContactTable, wx: number, wy: number, slop = 6 / this.zoom): number | null {
+    let best: number | null = null;
+    let bestD = Infinity;
+    for (const id of c.ids()) {
+      const { w, d } = this.contactSize(c, id);
+      const dist = hit(wx, wy, c.get(id, "x"), c.get(id, "y"), c.get(id, "fx"), c.get(id, "fy"), w / 2 + slop, d / 2 + slop);
+      if (dist < bestD) {
+        bestD = dist;
+        best = id;
       }
     }
     return best;
@@ -319,29 +381,13 @@ export class BattleView {
       }
     }
 
-    // Units.
+    // Your blocks.
     const n = this.info.units.length;
     for (let i = 0; i < n; i++) {
       const sp = this.sprites[i];
-      const gone = curr.get(i, "gone") > 0;
-      const visible = curr.get(i, "visible") > 0;
-      const side = curr.get(i, "side");
-      if (side !== this.viewer && !s.ended) {
-        if (visible) this.ghosts.delete(i);
-        else if (prev.get(i, "visible") > 0 && !this.ghosts.has(i)) {
-          this.ghosts.set(i, {
-            x: prev.get(i, "x"),
-            y: prev.get(i, "y"),
-            fx: prev.get(i, "fx"),
-            fy: prev.get(i, "fy"),
-            form: prev.get(i, "form"),
-            tick: s.tick,
-          });
-        }
-      }
-      const show = !gone && (visible || s.ended);
+      const show = curr.get(i, "gone") === 0;
       sp.body.visible = show;
-      sp.label.visible = show && (side === this.viewer || this.zoom > 0.15 || s.hover === i);
+      sp.label.visible = show;
       if (!show) continue;
       const p = pos(i);
       const fx = lerp(i, "fx");
@@ -364,36 +410,61 @@ export class BattleView {
       sp.label.scale.set(px);
     }
 
-    // Ghosts: where hidden enemies were last seen.
-    const gl = this.ghostLayer.clear();
-    for (const [i, g] of this.ghosts) {
-      if (s.tick - g.tick > 900 || curr.get(i, "gone") > 0) {
-        this.ghosts.delete(i);
-        continue;
+    // Enemy contacts: where they were judged to be. Out of sight they fade, and a
+    // ring shows how far they may have gone since.
+    const c = s.contacts;
+    const cpos = (id: number) => {
+      const x = c.get(id, "x");
+      const y = c.get(id, "y");
+      if (!s.prevContacts.has(id)) return { x, y };
+      return { x: s.prevContacts.get(id, "x") + (x - s.prevContacts.get(id, "x")) * alpha, y: s.prevContacts.get(id, "y") + (y - s.prevContacts.get(id, "y")) * alpha };
+    };
+    const doubt = this.doubt.clear();
+    for (const [id, cs] of this.contactSprites) {
+      if (c.has(id)) continue;
+      cs.sprite.body.destroy();
+      cs.sprite.label.destroy();
+      this.contactSprites.delete(id);
+    }
+    for (const id of c.ids()) {
+      const type = c.get(id, "type");
+      const sure = c.get(id, "conf") >= 0.8;
+      let cs = this.contactSprites.get(id);
+      if (!cs || cs.type !== type || cs.conf !== sure) {
+        cs?.sprite.body.destroy();
+        cs?.sprite.label.destroy();
+        const t = this.info.types[type];
+        const sprite = new UnitSprite(guessedType(this.info, type, c.get(id, "conf")), t?.tags ?? [], this.colors[c.get(id, "side")], false);
+        this.unitLayer.addChild(sprite.body);
+        this.labelLayer.addChild(sprite.label);
+        cs = { sprite, type, conf: sure };
+        this.contactSprites.set(id, cs);
       }
-      // Drawn as it stood when last seen; how it stands now is unknown.
-      const w = this.unitWidth(i, curr.get(i, "men"), g.form) / 2;
-      const d = this.unitDepth(i, g.form) / 2;
-      const rx = -g.fy;
-      const ry = g.fx;
-      const corners = [
-        [g.x - rx * w - g.fx * d, g.y - ry * w - g.fy * d],
-        [g.x + rx * w - g.fx * d, g.y + ry * w - g.fy * d],
-        [g.x + rx * w + g.fx * d, g.y + ry * w + g.fy * d],
-        [g.x - rx * w + g.fx * d, g.y - ry * w + g.fy * d],
-      ];
-      for (let k = 0; k < 4; k++) {
-        const [ax, ay] = corners[k];
-        const [bx, by] = corners[(k + 1) % 4];
-        dashLine(gl, ax, ay, bx, by, 6 * px, 4 * px);
+      const sp = cs.sprite;
+      const p = cpos(id);
+      const { w, d } = this.contactSize(c, id);
+      const state = c.get(id, "state");
+      const inSight = c.get(id, "sight") > 0;
+      const lost = c.get(id, "lost") > 0;
+      sp.draw(w, d, state, s.inspectContact === id, false, -1);
+      sp.body.position.set(p.x, p.y);
+      sp.body.rotation = Math.atan2(c.get(id, "fy"), c.get(id, "fx")) + Math.PI / 2;
+      const age = c.get(id, "age");
+      sp.body.alpha = inSight ? (state === ROUTING ? 0.55 + 0.45 * Math.abs(Math.sin(performance.now() / 180)) : 1) : lost ? 0.2 : Math.max(0.3, 0.7 - age / 1200);
+      sp.label.visible = this.zoom > 0.15 || s.hoverContact === id || s.inspectContact === id;
+      sp.label.alpha = inSight ? 1 : 0.6;
+      sp.label.position.set(p.x, p.y + d / 2 + 4 * px);
+      sp.label.scale.set(px);
+      const err = c.get(id, "err");
+      if (!inSight && err > w / 2) {
+        doubt.circle(p.x, p.y, err).stroke({ width: 1 * px, color: this.colors[c.get(id, "side")], alpha: lost ? 0.15 : 0.35 });
       }
-      gl.stroke({ width: 1.5 * px, color: this.colors[curr.get(i, "side")], alpha: 0.6 });
     }
 
     // Orders for own units: faint for all, bold for selected.
     const o = this.orders.clear();
     for (let i = 0; i < n; i++) {
-      if (curr.get(i, "side") !== this.viewer || curr.get(i, "gone") > 0) continue;
+      if (curr.get(i, "gone") > 0) continue;
       const order = curr.get(i, "order");
       if (order <= 0) continue;
       const p = pos(i);
@@ -412,7 +483,7 @@ export class BattleView {
       dashLine(o, p.x, p.y, c.ox, c.oy, 10 * px, 6 * px);
       o.stroke({ width: 1.5 * px, color: c.order === 2 ? 0xb3322f : 0x1f2a44, alpha: 0.7 });
     }
-    // Range ring for a single selected unit.
+    // Range ring for a single selected block.
     if (s.selected.size === 1) {
       const i = [...s.selected][0];
       const range = this.info.units[i].range;
@@ -422,21 +493,20 @@ export class BattleView {
       }
     }
 
-    // Fire and melee.
+    // Fire: yours at contacts, and contacts in sight at yours.
     const f = this.fire.clear();
     const flicker = 0.35 + 0.5 * Math.random();
+    const volley = (a: { x: number; y: number }, b: { x: number; y: number }, art: boolean, color: number) =>
+      f.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ width: (art ? 2 : 1) * px, color: art ? 0xff9a1f : lighten(color, 0.35), alpha: flicker * (art ? 0.9 : 0.6) });
     for (let i = 0; i < n; i++) {
       const t = curr.get(i, "fire");
-      if (t < 0 || curr.get(i, "visible") === 0 || curr.get(i, "gone") > 0) continue;
-      if (curr.get(t, "visible") === 0 && !s.ended) continue;
-      const a = pos(i);
-      const b = pos(t);
-      const art = this.info.units[i].tags.includes("artillery");
-      f.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({
-        width: (art ? 2 : 1) * px,
-        color: art ? 0xff9a1f : lighten(this.colors[curr.get(i, "side")], 0.35),
-        alpha: flicker * (art ? 0.9 : 0.6),
-      });
+      if (t < 0 || curr.get(i, "gone") > 0 || !c.has(t)) continue;
+      volley(pos(i), cpos(t), this.info.units[i].tags.includes("artillery"), this.colors[this.viewer]);
+    }
+    for (const id of c.ids()) {
+      const t = c.get(id, "fire");
+      if (t < 0 || curr.get(t, "gone") > 0) continue;
+      volley(cpos(id), pos(t), this.info.types[c.get(id, "type")]?.tags.includes("artillery") ?? false, this.colors[c.get(id, "side")]);
     }
 
     // Couriers and generals.
@@ -479,4 +549,15 @@ export class BattleView {
     const s = 10 * px;
     g.poly([x1, y1, x1 - ux * s - uy * s * 0.6, y1 - uy * s + ux * s * 0.6, x1 - ux * s + uy * s * 0.6, y1 - uy * s - ux * s * 0.6]).fill({ color, alpha });
   }
+}
+
+/** Squared distance from a world point to a block's centre if the point lies on
+ * it (`w` and `d` are its half width and depth), else Infinity. */
+function hit(wx: number, wy: number, x: number, y: number, fx: number, fy: number, w: number, d: number): number {
+  // Local frame: front is -y. Right vector = (-fy, fx).
+  const dx = wx - x;
+  const dy = wy - y;
+  const along = dx * -fy + dy * fx;
+  const back = -(dx * fx + dy * fy);
+  return Math.abs(along) <= w && Math.abs(back) <= d ? dx * dx + dy * dy : Infinity;
 }

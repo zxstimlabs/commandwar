@@ -5,8 +5,8 @@ import type { Command } from "./generated/Command";
 import type { Event } from "./generated/Event";
 import type { Phase } from "./generated/Phase";
 import type { Frame, FromWorker, SideSummary, ToWorker } from "./protocol";
-import { Hud, type LogTone } from "./hud";
-import { BattleView, type Courier, UnitTable } from "./view/battle";
+import { Hud, type LogTone, type SelectionDetail } from "./hud";
+import { BattleView, ContactTable, type Courier, ROUTING, UnitTable, guessedType } from "./view/battle";
 import { terrainName } from "./view/terrain";
 
 /** Battle seconds per real second for each speed setting. */
@@ -16,6 +16,10 @@ const FRAME_MS = 50;
 export class Controller {
   private prev: UnitTable;
   private curr: UnitTable;
+  private prevContacts: ContactTable;
+  private contacts: ContactTable;
+  /** Your blocks' places in `info.units`, by unit id. */
+  private readonly slotOf: Map<number, number>;
   private frameAt = performance.now();
   private couriers: Courier[] = [];
   private generals: Float32Array = new Float32Array();
@@ -27,8 +31,10 @@ export class Controller {
 
   private selected = new Set<number>();
   private generalSelected = false;
+  /** An enemy contact clicked on, by contact id. */
   private inspect: number | null = null;
   private hover: number | null = null;
+  private hoverContact: number | null = null;
   private dragging = new Map<number, { x: number; y: number }>();
   private draggingGeneral = false;
   private box: { x0: number; y0: number; x1: number; y1: number } | null = null;
@@ -44,6 +50,8 @@ export class Controller {
   ) {
     const empty = new Float32Array(info.units.length * view.unitStride);
     this.prev = this.curr = new UnitTable(empty, view.unitIdx, view.unitStride);
+    this.prevContacts = this.contacts = new ContactTable(new Float32Array(), view.contactIdx, view.contactStride);
+    this.slotOf = new Map(info.units.map((u, k) => [u.id, k]));
     hud.onSpeed = (k) => this.setSpeed(k);
     hud.onPause = () => this.togglePause();
     hud.onBegin = () => this.send({ type: "Ready" });
@@ -100,6 +108,9 @@ export class Controller {
     const stride = this.view.unitStride;
     this.prev = this.curr.data.length === f.units.length ? this.curr : new UnitTable(f.units, this.view.unitIdx, stride);
     this.curr = new UnitTable(f.units, this.view.unitIdx, stride);
+    this.prevContacts = this.contacts;
+    this.contacts = new ContactTable(f.contacts, this.view.contactIdx, this.view.contactStride);
+    this.noticeContacts();
     this.frameAt = performance.now();
     const ci = this.view.courierIdx;
     const cs = this.view.courierStride;
@@ -118,6 +129,7 @@ export class Controller {
     if (wasDeploying && !this.deploying) this.dragging.clear();
     // Drop selections of units that are gone.
     for (const i of this.selected) if (this.curr.get(i, "gone") > 0) this.selected.delete(i);
+    if (this.inspect !== null && !this.contacts.has(this.inspect)) this.inspect = null;
     this.hud.update({
       tick: this.tick,
       phase: this.phase,
@@ -127,19 +139,33 @@ export class Controller {
     });
   }
 
+  /** One of your blocks, by unit id. */
   private name(id: number) {
-    return this.info.units[id]?.name ?? `unit ${id}`;
+    const k = this.slotOf.get(id);
+    return k === undefined ? "an enemy block" : this.info.units[k].name;
   }
 
   private isOwn(id: number) {
-    return this.info.units[id]?.side === this.viewer;
+    return this.slotOf.has(id);
   }
 
-  /** Turns sim events into log lines, without leaking what the player can't see. */
+  /** Logs what can be seen happening to enemy contacts in sight. */
+  private noticeContacts() {
+    const was = this.prevContacts;
+    const now = this.contacts;
+    for (const id of now.ids()) {
+      if (!was.has(id) || now.get(id, "sight") === 0) continue;
+      const who = `Enemy ${guessedType(this.info, now.get(id, "type"), now.get(id, "conf")).toLowerCase()}`;
+      const [from, to] = [was.get(id, "state"), now.get(id, "state")];
+      if (to === ROUTING && from !== ROUTING) this.hud.log(this.tick, `${who} breaks and runs!`, "good");
+      else if (from === ROUTING && to !== ROUTING) this.hud.log(this.tick, `${who} rallies.`, "warn");
+    }
+  }
+
+  /** Turns the events the sim lets this side know into log lines. */
   private describe(e: Event) {
     const t = this.tick;
     const log = (text: string, tone: LogTone = "info") => this.hud.log(t, text, tone);
-    const seen = (id: number) => this.isOwn(id) || this.curr.get(id, "visible") > 0;
     switch (e.type) {
       case "SideReady":
         if (e.side !== this.viewer) log("The enemy is in position.");
@@ -164,21 +190,19 @@ export class Controller {
         if (e.side === this.viewer) log(`Messenger to ${this.name(e.unit)} arrived too late.`, "warn");
         break;
       case "Charge":
-        if (this.isOwn(e.unit)) log(`${this.name(e.unit)} charges ${this.name(e.target)}!`, "good");
-        else if (seen(e.unit)) log(`Enemy ${this.info.units[e.unit].type_name.toLowerCase()} charges ${this.name(e.target)}!`, "bad");
+        if (this.isOwn(e.unit)) log(`${this.name(e.unit)} charges home!`, "good");
+        else log(`The enemy charges ${this.name(e.target)}!`, "bad");
         break;
       case "MoraleChanged": {
-        const own = this.isOwn(e.unit);
-        if (!own && !seen(e.unit)) break;
-        const who = own ? this.name(e.unit) : `Enemy ${this.name(e.unit)}`;
-        if (e.to === "Routing") log(`${who} breaks and runs!`, own ? "bad" : "good");
-        else if (e.from === "Routing") log(`${who} rallies.`, own ? "good" : "warn");
-        else if (e.to === "Wavering" && own) log(`${who} is wavering.`, "warn");
+        const who = this.name(e.unit);
+        if (e.to === "Routing") log(`${who} breaks and runs!`, "bad");
+        else if (e.from === "Routing") log(`${who} rallies.`, "good");
+        else if (e.to === "Wavering") log(`${who} is wavering.`, "warn");
         break;
       }
       case "UnitLost": {
         const own = this.isOwn(e.unit);
-        const who = own ? this.name(e.unit) : `Enemy ${this.name(e.unit)}`;
+        const who = own ? this.name(e.unit) : "An enemy block";
         log(e.reason === "Fled" ? `${who} has fled the field.` : `${who} has been shattered.`, own ? "bad" : "good");
         break;
       }
@@ -192,28 +216,28 @@ export class Controller {
     }
   }
 
-  private selectionDetails() {
+  private selectionDetails(): SelectionDetail[] {
     const t = this.curr;
-    const ids = this.selected.size > 0 ? [...this.selected] : this.inspect !== null ? [this.inspect] : [];
-    return ids.slice(0, 6).map((i) => {
+    if (this.selected.size === 0 && this.inspect !== null) return [this.contactDetail(this.inspect)];
+    return [...this.selected].slice(0, 6).map((i) => {
       const u = this.info.units[i];
-      const own = u.side === this.viewer;
       const x = t.get(i, "x");
       const y = t.get(i, "y");
       const order = t.get(i, "order");
       const target = t.get(i, "target");
       const courier = this.couriers.find((c) => c.unit === i);
+      const contact = (id: number) => (this.contacts.has(id) ? `the enemy ${guessedType(this.info, this.contacts.get(id, "type"), this.contacts.get(id, "conf")).toLowerCase()}` : "the enemy");
       return {
-        own,
-        name: own ? u.name : `${u.name} (enemy)`,
+        own: true,
+        name: u.name,
         type: u.type_name,
         men: t.get(i, "men"),
         start: u.start_men,
         morale: t.get(i, "morale"),
         state: t.get(i, "state"),
-        order: order === 1 ? "Marching" : order === 2 ? `Attacking ${this.name(target)}` : order === 0 ? "Holding" : "",
+        order: order === 1 ? "Marching" : order === 2 ? `Attacking ${contact(target)}` : order === 0 ? "Holding" : "",
         courier: courier ? mmss(courier.eta) : null,
-        firing: t.get(i, "fire") >= 0 ? this.name(t.get(i, "fire")) : null,
+        firing: t.get(i, "fire") >= 0 ? contact(t.get(i, "fire")) : null,
         melee: t.get(i, "melee") >= 0,
         terrain: terrainName(this.info.map, x, y),
         elevation: t.get(i, "elev"),
@@ -222,10 +246,50 @@ export class Controller {
         fatigue: t.get(i, "fatigue"),
         routed: t.get(i, "routed"),
         weapon: u.weapon,
-        ammo: own && u.ammo !== null && t.get(i, "ammo") >= 0 ? { left: t.get(i, "ammo") * u.ammo, full: u.ammo } : null,
+        ammo: u.ammo !== null && t.get(i, "ammo") >= 0 ? { left: t.get(i, "ammo") * u.ammo, full: u.ammo } : null,
         armor: u.armor,
+        intel: null,
       };
     });
+  }
+
+  /** What your side believes about one enemy contact. */
+  private contactDetail(id: number): SelectionDetail {
+    const c = this.contacts;
+    const x = c.get(id, "x");
+    const y = c.get(id, "y");
+    const type = this.info.types[c.get(id, "type")];
+    return {
+      own: false,
+      name: `Enemy ${guessedType(this.info, c.get(id, "type"), c.get(id, "conf")).toLowerCase()}`,
+      type: type?.name ?? "Unknown troops",
+      men: (c.get(id, "lo") + c.get(id, "hi")) / 2,
+      start: type?.men ?? 0,
+      morale: -1,
+      state: c.get(id, "state"),
+      order: "",
+      courier: null,
+      firing: null,
+      melee: false,
+      terrain: terrainName(this.info.map, x, y),
+      elevation: this.view.heights.at(x, y),
+      formation: this.info.formations[c.get(id, "form")]?.name ?? null,
+      disorder: -1,
+      fatigue: -1,
+      routed: 0,
+      weapon: null,
+      ammo: null,
+      armor: 0,
+      intel: {
+        low: c.get(id, "lo"),
+        high: c.get(id, "hi"),
+        age: c.get(id, "age"),
+        error: c.get(id, "err"),
+        inSight: c.get(id, "sight") > 0,
+        lost: c.get(id, "lost") > 0,
+        sure: c.get(id, "conf") >= 0.8,
+      },
+    };
   }
 
   // ---------------------------------------------------------------- rendering
@@ -240,6 +304,8 @@ export class Controller {
     this.view.draw({
       prev: this.prev,
       curr: this.curr,
+      prevContacts: this.prevContacts,
+      contacts: this.contacts,
       alpha: Math.min(1, (performance.now() - this.frameAt) / FRAME_MS),
       couriers: this.couriers,
       generals: this.generals,
@@ -249,6 +315,8 @@ export class Controller {
       selected: this.selected,
       generalSelected: this.generalSelected,
       hover: this.hover,
+      hoverContact: this.hoverContact,
+      inspectContact: this.selected.size === 0 ? this.inspect : null,
       dragging: this.dragging,
       box: this.box,
     });
@@ -267,11 +335,11 @@ export class Controller {
   }
 
   private ownUnitAt(wx: number, wy: number) {
-    return this.view.unitAt(this.curr, wx, wy, (i) => this.isOwn(i));
+    return this.view.unitAt(this.curr, wx, wy);
   }
 
-  private enemyUnitAt(wx: number, wy: number) {
-    return this.view.unitAt(this.curr, wx, wy, (i) => !this.isOwn(i));
+  private contactAt(wx: number, wy: number) {
+    return this.view.contactAt(this.contacts, wx, wy);
   }
 
   private bindInput() {
@@ -341,7 +409,7 @@ export class Controller {
       }
       return;
     }
-    const enemy = this.enemyUnitAt(p.x, p.y);
+    const enemy = this.contactAt(p.x, p.y);
     if (enemy !== null && !e.shiftKey) {
       this.inspect = enemy;
       this.selected.clear();
@@ -354,9 +422,9 @@ export class Controller {
 
   private pointerMove(e: PointerEvent) {
     const p = this.local(e);
-    const own = this.ownUnitAt(p.x, p.y);
-    this.hover = own ?? this.enemyUnitAt(p.x, p.y);
-    this.view.app.canvas.style.cursor = this.hover !== null || this.nearGeneral(p.x, p.y) ? "pointer" : "default";
+    this.hover = this.ownUnitAt(p.x, p.y);
+    this.hoverContact = this.hover === null ? this.contactAt(p.x, p.y) : null;
+    this.view.app.canvas.style.cursor = this.hover !== null || this.hoverContact !== null || this.nearGeneral(p.x, p.y) ? "pointer" : "default";
     if (p.x >= 0 && p.y >= 0 && p.x <= this.info.map.width && p.y <= this.info.map.height) {
       const g = this.ownGeneral();
       this.hud.cursor(
@@ -413,7 +481,7 @@ export class Controller {
       if (this.panning?.moved) {
         const zone = this.info.sides[this.viewer].deploy_zone;
         for (const [i, pos] of this.dragging) {
-          this.send({ type: "Deploy", unit: i, pos: clampRect(pos, zone) });
+          this.send({ type: "Deploy", unit: this.info.units[i].id, pos: clampRect(pos, zone) });
         }
       }
       // Keep the preview until the sim confirms, to avoid a flicker back.
@@ -430,7 +498,7 @@ export class Controller {
       const a = this.view.toWorld(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
       const z = this.view.toWorld(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
       for (let i = 0; i < this.info.units.length; i++) {
-        if (!this.isOwn(i) || this.curr.get(i, "gone") > 0) continue;
+        if (this.curr.get(i, "gone") > 0) continue;
         const x = this.curr.get(i, "x");
         const y = this.curr.get(i, "y");
         if (x >= a.x && x <= z.x && y >= a.y && y <= z.y) this.selected.add(i);
@@ -455,9 +523,9 @@ export class Controller {
       return;
     }
     if (this.selected.size === 0) return;
-    const enemy = this.enemyUnitAt(wx, wy);
+    const enemy = this.contactAt(wx, wy);
     if (enemy !== null) {
-      for (const i of this.selected) this.send({ type: "Order", unit: i, order: { kind: "Attack", target: enemy } });
+      for (const i of this.selected) this.send({ type: "Order", unit: this.info.units[i].id, order: { kind: "Attack", target: enemy } });
       return;
     }
     // Keep the group's shape: each unit keeps its offset from the group's centre.
@@ -474,7 +542,7 @@ export class Controller {
         x: Math.min(Math.max(wx + this.curr.get(i, "x") - cx, 0), m.width),
         y: Math.min(Math.max(wy + this.curr.get(i, "y") - cy, 0), m.height),
       };
-      this.send({ type: "Order", unit: i, order: { kind: "Move", to } });
+      this.send({ type: "Order", unit: this.info.units[i].id, order: { kind: "Move", to } });
     }
   }
 
@@ -498,7 +566,7 @@ export class Controller {
         this.setSpeed(Number(k) - 1);
         break;
       case "h":
-        for (const i of this.selected) this.send({ type: "Order", unit: i, order: { kind: "Hold" } });
+        for (const i of this.selected) this.send({ type: "Order", unit: this.info.units[i].id, order: { kind: "Hold" } });
         break;
       case "r":
         this.nextFormation();
@@ -531,7 +599,7 @@ export class Controller {
       const known = this.info.units[i].formations;
       if (known.length < 2) continue;
       const now = known.indexOf(this.curr.get(i, "form"));
-      this.send({ type: "Form", unit: i, formation: known[(now + 1) % known.length] });
+      this.send({ type: "Form", unit: this.info.units[i].id, formation: known[(now + 1) % known.length] });
     }
   }
 
@@ -543,7 +611,7 @@ export class Controller {
       const fy = this.curr.get(i, "fy");
       this.send({
         type: "Deploy",
-        unit: i,
+        unit: this.info.units[i].id,
         pos: { x: this.curr.get(i, "x"), y: this.curr.get(i, "y") },
         facing: { x: fx * c - fy * s, y: fx * s + fy * c },
       });

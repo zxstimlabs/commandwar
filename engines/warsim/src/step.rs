@@ -5,6 +5,7 @@
 
 use cw_math::{Fx, Vec2};
 use warcomputer::cohesion::{Activity, surprise_shock};
+use warcomputer::intel::blur;
 use warcomputer::modifiers::Attack;
 use warcomputer::movement::{climb_factor, gives_up_pursuit, rout_speed};
 use warcomputer::outcome::{army_holds, points_winner, shattered};
@@ -101,8 +102,12 @@ impl World {
         let (arrived, riding): (Vec<_>, Vec<_>) = riding.into_iter().partition(|c| c.arrives <= tick);
         self.couriers = riding;
         for c in arrived {
-            let target_gone =
-                matches!(c.message, Message::Order(Order::Attack { target }) if !self.units[target.index()].active());
+            let target_gone = match c.message {
+                Message::Order(Order::Attack { target }) => {
+                    self.picture(c.side).unit_of(target).is_none_or(|t| !self.units[t.index()].active())
+                }
+                _ => false,
+            };
             let form_secs = match c.message {
                 Message::Form(f) => self.era.formation(f).form_secs,
                 Message::Order(_) => Fx::ZERO,
@@ -140,37 +145,65 @@ impl World {
     }
 
     /// Recomputes which units each side can see, from every unit and general,
-    /// taking hills, woods, towns and concealment into account.
+    /// taking hills, woods, towns and concealment into account, and brings each
+    /// side's contacts up to date from its best view of them.
     pub fn update_spotting(&mut self) {
-        let n = self.units.len();
         let mut spotted: Vec<u8> = self.units.iter().map(|u| u.side.bit()).collect();
         let command = &self.era.rules.command;
+        let general_skill = self.era.rules.intel.general_skill;
+        // (side, enemy block, distance, sight against it, skill) of each side's best view.
+        let mut sightings: Vec<(SideId, usize, Fx, Fx, Fx)> = Vec::new();
         for side in &self.sides {
-            let mut observers: Vec<(Vec2, Fx, Fx)> = vec![(side.general, command.general_eye, command.general_sight)];
+            let mut observers: Vec<(Vec2, Fx, Fx, Fx)> =
+                vec![(side.general, command.general_eye, command.general_sight, general_skill)];
             for u in self.units.iter().filter(|u| u.side == side.id && u.active()) {
                 let t = self.era.unit_type(u.kind);
-                observers.push((u.pos, t.eye_height, t.sight));
+                observers.push((u.pos, t.eye_height, t.sight, t.scouting));
             }
-            for (j, target) in self.units.iter().enumerate().take(n) {
+            for (j, target) in self.units.iter().enumerate() {
                 if target.side == side.id || !target.active() {
                     continue;
                 }
                 let in_contact = target.melee_with.is_some_and(|m| self.units[m.index()].side == side.id);
                 let conceal = self.era.terrain(self.map.terrain_at(target.pos)).conceal;
-                let seen = in_contact
-                    || observers.iter().any(|&(pos, eye, sight)| {
-                        let range = sight * conceal;
-                        pos.distance_sq(target.pos) <= range * range
-                            && self.map.line_of_sight(pos, eye, target.pos, TARGET_HEIGHT)
-                    });
-                if seen {
+                // (blur, distance, sight, skill): hand to hand, every detail is plain.
+                let mut best = in_contact.then_some((Fx::ZERO, Fx::ZERO, Fx::ONE, Fx::ONE));
+                for &(pos, eye, sight, skill) in &observers {
+                    let range = sight * conceal;
+                    let d2 = pos.distance_sq(target.pos);
+                    if d2 > range * range {
+                        continue;
+                    }
+                    let distance = d2.sqrt();
+                    let b = blur(distance, range, skill);
+                    if best.is_some_and(|(seen, ..)| seen <= b) {
+                        continue;
+                    }
+                    if self.map.line_of_sight(pos, eye, target.pos, TARGET_HEIGHT) {
+                        best = Some((b, distance, range, skill));
+                    }
+                }
+                if let Some((_, distance, range, skill)) = best {
                     spotted[j] |= side.id.bit();
+                    sightings.push((side.id, j, distance, range, skill));
                 }
             }
         }
         for (u, bits) in self.units.iter_mut().zip(spotted) {
             u.spotted_by = bits;
         }
+        for (side, j, distance, range, skill) in sightings {
+            self.observe(side, j, distance, range, skill);
+        }
+    }
+
+    /// The enemy block unit `i`'s attack order is aimed at, if its side can see it.
+    fn attack_target(&self, i: usize) -> Option<usize> {
+        let u = &self.units[i];
+        let Order::Attack { target } = u.order else { return None };
+        let j = self.picture(u.side).unit_of(target)?.index();
+        let e = &self.units[j];
+        (e.active() && e.seen_by(u.side)).then_some(j)
     }
 
     /// Map cells `side` can currently see, one byte per cell. For drawing fog of war.
@@ -228,10 +261,16 @@ impl World {
                 self.plan_march(i, to, t.speed * pace, None)
             }
             Order::Attack { target } => {
-                let tgt = &self.units[target.index()];
-                if !tgt.active() {
-                    return Intent::stay(u.pos, self.auto_face(i));
-                }
+                let Some(j) = self.attack_target(i) else {
+                    // Out of sight: march to where it was last seen.
+                    return match self.picture(u.side).contact(target) {
+                        Some(c) if u.state.will_advance() && u.pos.distance(c.pos) > ARRIVED => {
+                            self.plan_march(i, c.pos, t.speed * pace, None)
+                        }
+                        _ => Intent::stay(u.pos, self.auto_face(i)),
+                    };
+                };
+                let tgt = &self.units[j];
                 let to_target = tgt.pos - u.pos;
                 let dist = to_target.length();
                 if !u.state.will_advance() {
@@ -248,7 +287,7 @@ impl World {
                     _ => t.speed,
                 } * pace;
                 let dest = tgt.pos - to_target.normalize_or_zero() * (stand_off - Fx::from_int(5));
-                Intent { running: charging, ..self.plan_march(i, dest, speed, Some(target.index())) }
+                Intent { running: charging, ..self.plan_march(i, dest, speed, Some(j)) }
             }
         }
     }
@@ -398,7 +437,7 @@ impl World {
                     && self.struck_on(u.id, e.pos) == Aspect::Front
             };
             let preferred = match u.order {
-                Order::Attack { target } if can_hit(target.index()) => Some(target.index()),
+                Order::Attack { .. } => self.attack_target(i).filter(|&j| can_hit(j)),
                 _ => u.fire_target.map(|t| t.index()).filter(|&j| can_hit(j)),
             };
             let Some(j) = preferred.or_else(|| self.nearest_enemy(i, can_hit).map(|(j, _)| j)) else {
@@ -464,12 +503,11 @@ impl World {
         // New contacts from units closing in, and pursuit of routing targets.
         for i in 0..n {
             let u = &self.units[i];
-            let Order::Attack { target } = u.order else { continue };
+            let Some(j) = self.attack_target(i) else { continue };
             let t = self.era.unit_type(u.kind);
             if !u.fighting() || self.engage_range(i) > Fx::ZERO || u.melee_with.is_some() {
                 continue;
             }
-            let j = target.index();
             let e = &self.units[j];
             if !e.active() || u.pos.distance(e.pos) > melee_range {
                 continue;
@@ -517,9 +555,9 @@ impl World {
                     direct_shock: shock,
                     unseen,
                 });
-                events.push(Event::Charge { side: u.side, unit: u.id, target });
+                events.push(Event::Charge { side: u.side, unit: u.id, target: e.id });
             }
-            let id = u.id;
+            let (id, target) = (u.id, e.id);
             self.units[i].melee_with = Some(target);
             if self.units[j].melee_with.is_none() {
                 self.units[j].melee_with = Some(id);
@@ -771,14 +809,20 @@ impl World {
             let u = &self.units[i];
             let melee_over = u.melee_with.is_some_and(|m| !self.units[m.index()].fighting());
             let target_gone = match u.order {
-                Order::Attack { target } => {
-                    let e = &self.units[target.index()];
-                    let tags = self.tags(u.id);
-                    // Formed infantry can't catch running men; it halts rather than chase.
-                    !e.active()
-                        || (e.state == MoraleState::Routing
-                            && gives_up_pursuit(tags, u.pos.distance(e.pos), &self.era.rules.movement))
-                }
+                Order::Attack { target } => match self.picture(u.side).unit_of(target) {
+                    Some(unit) => {
+                        let e = &self.units[unit.index()];
+                        let tags = self.tags(u.id);
+                        let searched = !e.seen_by(u.side)
+                            && self.picture(u.side).contact(target).is_some_and(|c| u.pos.distance(c.pos) <= ARRIVED);
+                        // Formed infantry can't catch running men; it halts rather than chase.
+                        !e.active()
+                            || searched
+                            || (e.state == MoraleState::Routing
+                                && gives_up_pursuit(tags, u.pos.distance(e.pos), &self.era.rules.movement))
+                    }
+                    None => true,
+                },
                 _ => false,
             };
             if melee_over {

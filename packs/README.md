@@ -75,6 +75,13 @@ links: {
 }
 ```
 
+Each side sees the enemy only as contacts: judged positions with an area of
+uncertainty, strengths as a range and types as guesses, all sharper the closer
+and more skilled the observer. Block types set their `scouting` skill (0..1;
+light cavalry judge well, line infantry badly) and `rules.intel` sets how far
+observers misjudge, how fast an unconfirmed sighting's uncertainty grows and when
+it becomes a lost contact.
+
 `rules.cohesion` turns on disorder (from marching, running, re-forming and
 formations such as a column), fatigue (from marching, running and fighting;
 scenarios can start troops tired) and surprise (a blow from an enemy a block's

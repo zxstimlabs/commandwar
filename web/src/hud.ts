@@ -30,6 +30,19 @@ export interface SelectionDetail {
   weapon: string | null;
   ammo: { left: number; full: number } | null;
   armor: number;
+  /** For an enemy contact: what your side believes, and how old it is. */
+  intel: {
+    low: number;
+    high: number;
+    /** Seconds since it was last seen. */
+    age: number;
+    /** Metres its position may be off by now. */
+    error: number;
+    inSight: boolean;
+    lost: boolean;
+    /** Sure of its type. */
+    sure: boolean;
+  } | null;
 }
 
 export interface HudState {
@@ -156,9 +169,20 @@ export class Hud {
       ].filter(Boolean);
       if (worn.length) lines.push(`<p class="warn">${esc(worn.join(" and ").replace(/^./, (c) => c.toUpperCase()))}.</p>`);
       if (u.routed > 0) lines.push(`<p class="dim">Has broken ${u.routed}× before: brittle.</p>`);
-    } else {
-      const est = Math.round(u.men / 50) * 50;
-      lines.push(`<p>About ${est.toLocaleString()} men · <b class="${STATE_CLASS[u.state]}">${state}</b></p>`);
+    } else if (u.intel) {
+      const i = u.intel;
+      const round = (n: number) => (Math.round(n / 50) * 50).toLocaleString();
+      const men = i.high - i.low < 50 ? `About ${round((i.low + i.high) / 2)} men` : `${round(i.low)} to ${round(i.high)} men`;
+      lines.push(`<p>${men} · <b class="${STATE_CLASS[u.state]}">${state}</b></p>`);
+      const ago = `${Math.floor(i.age / 60)}:${String(Math.round(i.age) % 60).padStart(2, "0")}`;
+      lines.push(
+        i.inSight
+          ? `<p class="dim">In sight${i.error >= 25 ? `, placed to within ${Math.round(i.error / 10) * 10} m` : ""}.</p>`
+          : i.lost
+            ? `<p class="warn">Contact lost: last seen ${ago} ago.</p>`
+            : `<p class="dim">Last seen ${ago} ago; may be ${Math.round(i.error / 10) * 10} m from there by now.</p>`,
+      );
+      if (!i.sure) lines.push(`<p class="dim">Its type is a guess.</p>`);
     }
     return `<div class="card ${u.own ? "own" : "enemy"}">
       <h3>${esc(u.name)}</h3>

@@ -36,7 +36,8 @@ fn pila_fly_on_the_run_before_the_lines_meet() {
         &Command::Deploy { unit: warband, pos: Vec2::from_int(1300, 940), facing: Some(Vec2::from_int(0, 1)) },
     )
     .unwrap();
-    w.apply(ROME, &Command::Order { unit: cohort, order: Order::Attack { target: warband } }).unwrap();
+    let target = w.picture(ROME).contact_of(warband).expect("the warband is in sight");
+    w.apply(ROME, &Command::Order { unit: cohort, order: Order::Attack { target } }).unwrap();
     w.apply(ROME, &Command::Ready).unwrap();
     w.apply(GAULS, &Command::Ready).unwrap();
 

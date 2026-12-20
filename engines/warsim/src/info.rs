@@ -25,6 +25,10 @@ pub struct BattleInfo {
     /// Every link in the War Packs, indexed by `LinkId`.
     pub links: Vec<LinkInfo>,
     pub sides: Vec<SideInfo>,
+    /// Every block type in the War Packs, indexed by type id: enemy contacts are
+    /// drawn as the type they are taken for.
+    pub types: Vec<TypeInfo>,
+    /// The viewer's own blocks only. The enemy's are known only as contacts.
     pub units: Vec<UnitInfo>,
 }
 
@@ -77,6 +81,21 @@ pub struct SideInfo {
 
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TypeInfo {
+    pub key: String,
+    pub name: String,
+    /// Its tags, such as `foot` or `mounted`, for choosing art.
+    pub tags: Vec<String>,
+    /// Men at full strength.
+    pub men: u32,
+    pub frontage: f64,
+    pub depth: f64,
+    /// Longest weapon range in metres; 0 without missile weapons.
+    pub range: f64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct UnitInfo {
     pub id: UnitId,
     pub side: SideId,
@@ -103,7 +122,9 @@ pub struct UnitInfo {
 }
 
 impl World {
-    pub fn info(&self) -> BattleInfo {
+    /// What `viewer` knows before the battle: the field, the forces' colours, its
+    /// own blocks, and every type a block could be.
+    pub fn info(&self, viewer: SideId) -> BattleInfo {
         let m = &self.map;
         BattleInfo {
             name: self.name.clone(),
@@ -151,9 +172,24 @@ impl World {
                     deploy_zone: s.deploy_zone,
                 })
                 .collect(),
+            types: self
+                .era
+                .unit_types
+                .iter()
+                .map(|t| TypeInfo {
+                    key: t.key.clone(),
+                    name: t.name.clone(),
+                    tags: t.tags.clone(),
+                    men: t.men,
+                    frontage: t.frontage.to_f64(),
+                    depth: t.depth.to_f64(),
+                    range: t.weapon.map_or(0.0, |w| self.era.weapon(w).max_range().to_f64()),
+                })
+                .collect(),
             units: self
                 .units
                 .iter()
+                .filter(|u| u.side == viewer)
                 .map(|u| {
                     let t = self.era.unit_type(u.kind);
                     UnitInfo {

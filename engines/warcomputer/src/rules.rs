@@ -70,6 +70,7 @@ pub struct Rules {
     pub cohesion: CohesionRules,
     pub movement: MovementRules,
     pub command: CommandRules,
+    pub intel: IntelRules,
     pub outcome: OutcomeRules,
 }
 
@@ -312,6 +313,39 @@ impl Default for CommandRules {
             general_speed: Fx::from_int(4),
             general_sight: Fx::from_int(1500),
             general_eye: Fx::from_int(3),
+        }
+    }
+}
+
+/// How well sightings are judged, and how they age (see `intel`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct IntelRules {
+    /// Share of the distance an unskilled observer misjudges a position by, at
+    /// the limit of its sight.
+    pub position_error: Fx,
+    /// Share of a block's strength an unskilled observer can be off by, each way,
+    /// at the limit of its sight.
+    pub strength_error: Fx,
+    /// How unsure an unskilled observer is of the type at the limit of its sight.
+    pub type_error: Fx,
+    /// How fast an unconfirmed sighting's area of uncertainty grows, in m/s.
+    pub drift: Fx,
+    /// Seconds before an unconfirmed sighting becomes a lost contact.
+    pub lost_after: Fx,
+    /// The general's skill as an observer, 0..1. Block types have `scouting`.
+    pub general_skill: Fx,
+}
+
+impl Default for IntelRules {
+    fn default() -> Self {
+        IntelRules {
+            position_error: Fx::ratio(1, 10),
+            strength_error: Fx::ratio(4, 10),
+            type_error: Fx::HALF,
+            drift: Fx::HALF,
+            lost_after: Fx::from_int(600),
+            general_skill: Fx::ratio(6, 10),
         }
     }
 }

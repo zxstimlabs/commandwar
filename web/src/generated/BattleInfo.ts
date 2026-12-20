@@ -3,6 +3,7 @@ import type { FormationInfo } from "./FormationInfo";
 import type { LinkInfo } from "./LinkInfo";
 import type { MapInfo } from "./MapInfo";
 import type { SideInfo } from "./SideInfo";
+import type { TypeInfo } from "./TypeInfo";
 import type { UnitInfo } from "./UnitInfo";
 
 export type BattleInfo = { name: string, description: string, era: string, 
@@ -21,4 +22,13 @@ formations: Array<FormationInfo>,
 /**
  * Every link in the War Packs, indexed by `LinkId`.
  */
-links: Array<LinkInfo>, sides: Array<SideInfo>, units: Array<UnitInfo>, };
+links: Array<LinkInfo>, sides: Array<SideInfo>, 
+/**
+ * Every block type in the War Packs, indexed by type id: enemy contacts are
+ * drawn as the type they are taken for.
+ */
+types: Array<TypeInfo>, 
+/**
+ * The viewer's own blocks only. The enemy's are known only as contacts.
+ */
+units: Array<UnitInfo>, };

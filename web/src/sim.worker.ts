@@ -44,6 +44,7 @@ function frame() {
   }
 
   const units = new Float32Array(battle.units());
+  const contacts = new Float32Array(battle.contacts());
   const couriers = new Float32Array(battle.couriers());
   const generals = new Float32Array(battle.generals());
   let fog: Uint8Array | undefined;
@@ -52,7 +53,7 @@ function frame() {
     lastFog = now;
     fogDirty = false;
   }
-  const transfer: Transferable[] = [units.buffer, couriers.buffer, generals.buffer];
+  const transfer: Transferable[] = [units.buffer, contacts.buffer, couriers.buffer, generals.buffer];
   if (fog) transfer.push(fog.buffer);
   post(
     {
@@ -60,6 +61,7 @@ function frame() {
       tick: battle.tick(),
       phase: JSON.parse(battle.phase()) as Phase,
       units,
+      contacts,
       couriers,
       generals,
       events,
@@ -83,6 +85,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
           type: "ready",
           info: JSON.parse(battle.info()),
           unitFields: Battle.unitFields(),
+          contactFields: Battle.contactFields(),
           courierFields: Battle.courierFields(),
         });
         last = performance.now();

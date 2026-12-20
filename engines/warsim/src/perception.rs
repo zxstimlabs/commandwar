@@ -1,6 +1,6 @@
-//! What one side knows: its own army in full and only the enemies it can see.
-//! WarBrain, the AI engine, works from this alone, so it plays under the same fog of war as
-//! a human.
+//! What one side knows: its own army in full and its picture of the enemy.
+//! WarBrain, the AI engine, works from this alone, so it plays under the same fog
+//! of war as a human.
 
 use cw_math::{Fx, Vec2};
 use warcomputer::MoraleState;
@@ -8,6 +8,7 @@ use warcomputer::cohesion::Cohesion;
 
 use crate::data::{Era, FormationId, Rect, UnitTypeId};
 use crate::map::Map;
+use crate::picture::ContactId;
 use crate::world::{Order, Phase, SideId, UnitId, World};
 
 #[derive(Clone, Debug)]
@@ -31,17 +32,32 @@ pub struct OwnUnit {
     pub ammo: Option<Fx>,
 }
 
+/// An enemy contact as the side last saw it.
 #[derive(Clone, Debug)]
 pub struct SeenEnemy {
-    pub id: UnitId,
+    pub id: ContactId,
+    /// The type it is taken for, and how sure the observer was.
     pub kind: UnitTypeId,
+    pub confidence: Fx,
+    /// Where it was judged to stand, give or take `error` metres now: the error
+    /// grows while it goes unconfirmed.
     pub pos: Vec2,
+    pub error: Fx,
     pub facing: Vec2,
     pub elevation: Fx,
+    /// Its judged strength: the middle of `men_low..=men_high`.
     pub men: u32,
+    pub men_low: u32,
+    pub men_high: u32,
     pub state: MoraleState,
     /// How it stands: plain to see.
     pub formation: Option<FormationId>,
+    /// The tick it was last seen.
+    pub seen: u32,
+    /// Seen this moment.
+    pub in_sight: bool,
+    /// Unconfirmed for so long it may be anywhere.
+    pub lost: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -59,12 +75,11 @@ pub struct Perception<'a> {
     /// Where each enemy side deployed. Known before the battle starts.
     pub enemy_zones: Vec<Rect>,
     pub own: Vec<OwnUnit>,
+    /// Every enemy contact the side has, lost ones included. Blocks that have
+    /// left the battle are gone from it: everyone sees an army melt away.
     pub enemies: Vec<SeenEnemy>,
     /// The battle's weather, ground and light, for modifiers.
     pub conditions: &'a [String],
-    /// Enemy units that have left the battle. Common knowledge: everyone sees an
-    /// army melt away.
-    pub departed: Vec<UnitId>,
 }
 
 impl World {
@@ -93,18 +108,26 @@ impl World {
             })
             .collect();
         let enemies = self
-            .units
+            .picture(side)
+            .contacts
             .iter()
-            .filter(|u| u.side != side && u.active() && u.seen_by(side))
-            .map(|u| SeenEnemy {
-                id: u.id,
-                kind: u.kind,
-                pos: u.pos,
-                facing: u.facing,
-                elevation: self.map.height_at(u.pos),
-                men: u.men,
-                state: u.state,
-                formation: u.formation,
+            .filter(|c| self.unit(c.unit).active())
+            .map(|c| SeenEnemy {
+                id: c.id,
+                kind: c.kind,
+                confidence: c.confidence,
+                pos: c.pos,
+                error: c.error_at(self.tick, self),
+                facing: c.facing,
+                elevation: self.map.height_at(c.pos),
+                men: c.men(),
+                men_low: c.men_low,
+                men_high: c.men_high,
+                state: c.state,
+                formation: c.formation,
+                seen: c.seen,
+                in_sight: self.unit(c.unit).seen_by(side),
+                lost: c.lost_at(self.tick, self),
             })
             .collect();
         Perception {
@@ -120,7 +143,6 @@ impl World {
             own,
             enemies,
             conditions: &self.conditions,
-            departed: self.units.iter().filter(|u| u.side != side && !u.active()).map(|u| u.id).collect(),
         }
     }
 }

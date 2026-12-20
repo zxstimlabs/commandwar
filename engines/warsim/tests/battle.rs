@@ -26,8 +26,9 @@ fn start(w: &mut World) {
     assert!(ev.contains(&Event::BattleStarted));
 }
 
-/// Crude scripted commander for tests: every idle fighting unit attacks the
-/// nearest enemy, ignoring fog of war.
+/// Crude scripted commander for tests, cheating through the fog: every idle
+/// fighting unit goes for the nearest enemy, attacking it if its side has a
+/// contact for it and marching on it if not.
 fn script_attacks(w: &mut World) {
     let mut cmds = Vec::new();
     for u in w.units.iter().filter(|u| u.fighting() && u.order == Order::Hold) {
@@ -37,7 +38,11 @@ fn script_attacks(w: &mut World) {
         let nearest =
             w.units.iter().filter(|e| e.side != u.side && e.fighting()).min_by_key(|e| e.pos.distance_sq(u.pos));
         if let Some(e) = nearest {
-            cmds.push((u.side, Command::Order { unit: u.id, order: Order::Attack { target: e.id } }));
+            let order = match w.picture(u.side).contact_of(e.id) {
+                Some(target) => Order::Attack { target },
+                None => Order::Move { to: e.pos },
+            };
+            cmds.push((u.side, Command::Order { unit: u.id, order }));
         }
     }
     for (side, cmd) in cmds {
@@ -137,7 +142,7 @@ fn same_seed_same_battle() {
 #[test]
 fn pinned_scripted_battle() {
     let w = run_scripted(7, 1500);
-    assert_eq!(w.checksum(), 0x31f7_9189_4c89_bbca, "got {:#018x}", w.checksum());
+    assert_eq!(w.checksum(), 0x4ba2_e7d4_10ab_09f1, "got {:#018x}", w.checksum());
 }
 
 #[test]

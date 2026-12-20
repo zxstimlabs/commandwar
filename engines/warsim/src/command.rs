@@ -162,8 +162,8 @@ impl World {
             Order::Hold => Ok(()),
             Order::Move { to } if self.map.in_bounds(to) => Ok(()),
             Order::Move { .. } => Err(CommandError::OffMap),
-            Order::Attack { target } => match self.units.get(target.index()) {
-                Some(t) if t.side != side && t.active() => Ok(()),
+            Order::Attack { target } => match self.picture(side).unit_of(target) {
+                Some(t) if self.unit(t).active() => Ok(()),
                 _ => Err(CommandError::BadTarget),
             },
         }

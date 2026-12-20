@@ -8,6 +8,7 @@ use warcomputer::{Aspect, Losses, MoraleState, morale_cap};
 
 use crate::data::{Era, Formation, FormationId, LinkId, LoadError, Rect, Scenario, UnitType, UnitTypeId};
 use crate::map::Map;
+use crate::picture::{ContactId, Picture};
 
 /// Battle time per tick. The host decides how many ticks to run per real second.
 pub const TICK_SECS: Fx = Fx::ONE;
@@ -51,8 +52,9 @@ pub enum Order {
     Hold,
     /// March to a point, then hold.
     Move { to: Vec2 },
-    /// Close with an enemy unit: shooters to their engage range, cavalry to contact.
-    Attack { target: UnitId },
+    /// Close with an enemy contact: shooters to their engage range, cavalry to
+    /// contact. Out of sight, the block marches to where it was last seen.
+    Attack { target: ContactId },
 }
 
 /// What a messenger carries to a unit.
@@ -188,12 +190,17 @@ pub struct World {
     /// Indexed by `UnitId`. Units are never removed; see `Unit::gone`.
     pub units: Vec<Unit>,
     pub couriers: Vec<Courier>,
+    /// What each side believes, indexed by `SideId`.
+    pub pictures: Vec<Picture>,
     pub phase: Phase,
     /// Battle ticks elapsed (seconds of battle time).
     pub tick: u32,
     pub max_ticks: u32,
     pub(crate) next_courier: u32,
     pub(crate) rng: Rng,
+    /// Draws for how observers misjudge what they see. Kept apart from `rng` so
+    /// that what each side believes never changes how blows fall.
+    pub(crate) intel_rng: Rng,
 }
 
 impl World {
@@ -271,11 +278,13 @@ impl World {
             sides,
             units,
             couriers: Vec::new(),
+            pictures: vec![Picture::default(); def.sides.len()],
             phase: Phase::Deployment,
             tick: 0,
             max_ticks: def.max_minutes.saturating_mul(60),
             next_courier: 0,
             rng: Rng::new(seed, 0),
+            intel_rng: Rng::new(seed, 7),
         };
         world.update_spotting();
         world

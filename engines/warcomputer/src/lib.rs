@@ -14,6 +14,8 @@
 //! - **Cohesion** (`cohesion`): disorder, fatigue and surprise.
 //! - **Movement** (`movement`): slopes, and how fast routing men run.
 //! - **Modifiers** (`modifiers`): era rules written as data in War Packs.
+//! - **Intelligence** (`intel`): how well observers judge what they see, and how
+//!   sightings age.
 //! - **Links** (`links`): how orders, reports and signals travel, and what can
 //!   stop them.
 //! - **Outcome** (`outcome`): when a unit or an army is finished, and who wins.
@@ -31,6 +33,7 @@
 //! without code are [`modifiers::Modifier`]s, its `modifiers` section.
 
 pub mod cohesion;
+pub mod intel;
 pub mod links;
 pub mod modifiers;
 mod morale;
@@ -49,6 +52,6 @@ pub use resolve::{
     resolve_melee, resolve_pursuit, split_hits, split_pursuit,
 };
 pub use rules::{
-    CohesionRules, CombatRules, CommandRules, ElevationRules, MoraleRules, MovementRules, OutcomeRules, Rules,
-    WeaponProfile,
+    CohesionRules, CombatRules, CommandRules, ElevationRules, IntelRules, MoraleRules, MovementRules, OutcomeRules,
+    Rules, WeaponProfile,
 };

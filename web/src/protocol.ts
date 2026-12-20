@@ -26,7 +26,10 @@ export interface Frame {
   type: "frame";
   tick: number;
   phase: Phase;
+  /** The viewer's own blocks, in `BattleInfo.units` order. */
   units: Float32Array;
+  /** The viewer's enemy contacts. */
+  contacts: Float32Array;
   couriers: Float32Array;
   generals: Float32Array;
   events: Event[];
@@ -36,7 +39,7 @@ export interface Frame {
 }
 
 export type FromWorker =
-  | { type: "ready"; info: BattleInfo; unitFields: string[]; courierFields: string[] }
+  | { type: "ready"; info: BattleInfo; unitFields: string[]; contactFields: string[]; courierFields: string[] }
   | Frame
   | { type: "rejected"; command: Command; reason: string }
   | { type: "error"; message: string };

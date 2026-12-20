@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use cw_math::{Fx, Rng, Vec2};
 use warcomputer::MoraleState;
-use warsim::{Command, Order, OwnUnit, Perception, Phase, SeenEnemy, UnitId};
+use warsim::{Command, ContactId, Order, OwnUnit, Perception, Phase, SeenEnemy, UnitId};
 
 use crate::Commander;
 use crate::assess::{Sized, attack_score, guess_morale};
@@ -20,7 +20,7 @@ pub struct Personality {
     pub aggression: Fx,
     /// Ticks between decisions. Lower reacts faster.
     pub think_every: u32,
-    /// How long (ticks) an enemy seen once is remembered.
+    /// How long (ticks) it acts on a sighting before treating it as stale.
     pub memory_ticks: u32,
 }
 
@@ -30,12 +30,6 @@ impl Default for Personality {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Sighting {
-    enemy: Sized,
-    seen: u32,
-}
-
 /// The opponent AI: deploys guns on good ground, then each turn weighs every
 /// fight it knows about with WarComputer's odds and sends orders by courier
 /// like any player.
@@ -43,21 +37,11 @@ pub struct GeneralAi {
     pub personality: Personality,
     rng: Rng,
     deployed: bool,
-    /// Last known whereabouts of enemies, so units out of sight aren't forgotten.
-    memory: BTreeMap<UnitId, Sighting>,
 }
 
 impl GeneralAi {
     pub fn new(seed: u64, personality: Personality) -> Self {
-        GeneralAi { personality, rng: Rng::new(seed, 0xA1), deployed: false, memory: BTreeMap::new() }
-    }
-
-    fn remember(&mut self, view: &Perception) {
-        for e in &view.enemies {
-            self.memory.insert(e.id, Sighting { enemy: sized_enemy(e), seen: view.tick });
-        }
-        let horizon = self.personality.memory_ticks;
-        self.memory.retain(|id, s| view.tick.saturating_sub(s.seen) <= horizon && !view.departed.contains(id));
+        GeneralAi { personality, rng: Rng::new(seed, 0xA1), deployed: false }
     }
 
     fn deploy(&mut self, view: &Perception) -> Vec<Command> {
@@ -76,7 +60,14 @@ impl GeneralAi {
 
     fn battle(&mut self, view: &Perception) -> Vec<Command> {
         let mut cmds = Vec::new();
-        let known: Vec<(UnitId, Sized)> = self.memory.iter().map(|(id, s)| (*id, s.enemy)).collect();
+        // The enemies it acts on: its picture's contacts, less stale ones.
+        let horizon = self.personality.memory_ticks;
+        let known: Vec<(ContactId, Sized)> = view
+            .enemies
+            .iter()
+            .filter(|e| !e.lost && view.tick.saturating_sub(e.seen) <= horizon)
+            .map(|e| (e.id, sized_enemy(e)))
+            .collect();
 
         // Overall posture: attack if strong enough or aggressive enough.
         let own_power: Fx = view
@@ -95,7 +86,7 @@ impl GeneralAi {
         let aggression = view.aggression.unwrap_or(self.personality.aggression);
         let attacking = ratio + aggression + jitter > Fx::ratio(16, 10);
 
-        let mut targeted: BTreeMap<UnitId, u32> = BTreeMap::new();
+        let mut targeted: BTreeMap<ContactId, u32> = BTreeMap::new();
         for u in &view.own {
             if let Order::Attack { target } = u.order {
                 *targeted.entry(target).or_default() += 1;
@@ -224,10 +215,7 @@ impl Commander for GeneralAi {
                 self.deployed = true;
                 self.deploy(view)
             }
-            Phase::Battle => {
-                self.remember(view);
-                self.battle(view)
-            }
+            Phase::Battle => self.battle(view),
             _ => Vec::new(),
         }
     }
