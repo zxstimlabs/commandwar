@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use cw_math::{Checksum, Fx, Rng, Vec2};
 use serde::{Deserialize, Serialize};
-use warcomputer::{Losses, MoraleState, morale_cap};
+use warcomputer::{Aspect, Losses, MoraleState, morale_cap};
 
-use crate::data::{Era, LoadError, Rect, Scenario, UnitType, UnitTypeId};
+use crate::data::{Era, Formation, FormationId, LoadError, Rect, Scenario, UnitType, UnitTypeId};
 use crate::map::Map;
 
 /// Battle time per tick. The host decides how many ticks to run per real second.
@@ -53,6 +53,15 @@ pub enum Order {
     Attack { target: UnitId },
 }
 
+/// What a messenger carries to a unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Message {
+    /// Replaces the unit's order.
+    Order(Order),
+    /// Take up this formation, then carry on with the current order.
+    Form(FormationId),
+}
+
 /// Why a unit left the battle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -88,6 +97,10 @@ pub struct Unit {
     pub moving: bool,
     pub fire_target: Option<UnitId>,
     pub melee_with: Option<UnitId>,
+    /// How it stands; `None` for types with no formations.
+    pub formation: Option<FormationId>,
+    /// Tick it finishes taking up its formation. Until then it stands and can't fire.
+    pub formed_at: u32,
     /// Bit per side that currently sees this unit (its own side always does).
     pub spotted_by: u8,
     /// Missiles left per man; `None` when the supply is effectively unlimited.
@@ -134,7 +147,7 @@ pub struct Courier {
     pub id: u32,
     pub side: SideId,
     pub unit: UnitId,
-    pub order: Order,
+    pub message: Message,
     pub from: Vec2,
     pub sent: u32,
     pub arrives: u32,
@@ -231,6 +244,8 @@ impl World {
                     moving: false,
                     fire_target: None,
                     melee_with: None,
+                    formation: t.formation_ids.first().copied(),
+                    formed_at: 0,
                     spotted_by: side.bit(),
                     ammo: t.weapon.and_then(|w| era.weapon(w).ammo),
                 });
@@ -272,6 +287,39 @@ impl World {
     pub fn morale_cap(&self, unit: UnitId) -> Fx {
         let u = self.unit(unit);
         morale_cap(self.era.unit_type(u.kind).morale, u32::from(u.times_routed), &self.era.rules.morale)
+    }
+
+    /// How the unit stands, if its type has formations.
+    pub fn formation_of(&self, unit: UnitId) -> Option<&Formation> {
+        self.unit(unit).formation.map(|f| self.era.formation(f))
+    }
+
+    /// Width of the unit's formation in metres.
+    pub fn frontage(&self, unit: UnitId) -> Fx {
+        let w = self.unit_type(unit).frontage;
+        self.formation_of(unit).map_or(w, |f| w * f.frontage)
+    }
+
+    /// Depth of the unit's formation in metres.
+    pub fn depth(&self, unit: UnitId) -> Fx {
+        let d = self.unit_type(unit).depth;
+        self.formation_of(unit).map_or(d, |f| d * f.depth)
+    }
+
+    /// The unit's type's tags, then its formation's.
+    pub fn tags(&self, unit: UnitId) -> impl Iterator<Item = &str> {
+        let formation = self.formation_of(unit).into_iter().flat_map(|f| f.tags.iter().map(String::as_str));
+        self.unit_type(unit).tags().chain(formation)
+    }
+
+    /// Where a blow from `from` lands on `unit`. A formation that faces every way
+    /// is struck on its front.
+    pub fn struck_on(&self, unit: UnitId, from: Vec2) -> Aspect {
+        if self.formation_of(unit).is_some_and(|f| f.all_round) {
+            return Aspect::Front;
+        }
+        let u = self.unit(unit);
+        Aspect::of(u.pos, u.facing, from)
     }
 
     /// Share of the side's starting men still in fighting units.
@@ -330,6 +378,11 @@ impl World {
             }
             h.write_u64(u64::from(u.spotted_by));
             h.write_fx(u.ammo.unwrap_or(Fx::from_int(-1)));
+            // Written only when present, so battles without formations keep the
+            // checksums they had before formations existed.
+            if let Some(f) = u.formation {
+                h.write_u64(u64::from(f.0) | u64::from(u.formed_at) << 8);
+            }
         }
         for c in &self.couriers {
             h.write_u64(u64::from(c.unit.0));

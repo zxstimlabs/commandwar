@@ -3,8 +3,9 @@ use std::fmt;
 use cw_math::Vec2;
 use serde::{Deserialize, Serialize};
 
+use crate::data::FormationId;
 use crate::event::Event;
-use crate::world::{Courier, Order, Phase, SideId, UnitId, World};
+use crate::world::{Courier, Message, Order, Phase, SideId, UnitId, World};
 
 /// Everything a commander can do. Human players and the AI issue the same
 /// commands, so the AI has no powers a player lacks.
@@ -15,6 +16,9 @@ pub enum Command {
     /// Before the battle the order takes effect at once (the opening plan). During
     /// the battle a courier rides it from the general to the unit.
     Order { unit: UnitId, order: Order },
+    /// Take up one of the formations the unit's type knows, then carry on with its
+    /// order. Like an order, it rides by courier once the battle has started.
+    Form { unit: UnitId, formation: FormationId },
     /// Place a unit inside the deployment zone. Deployment only.
     Deploy {
         unit: UnitId,
@@ -38,6 +42,8 @@ pub enum CommandError {
     OutsideDeployZone,
     OffMap,
     BadTarget,
+    /// The unit's type doesn't know that formation.
+    UnknownFormation,
 }
 
 impl fmt::Display for CommandError {
@@ -50,6 +56,7 @@ impl fmt::Display for CommandError {
             CommandError::OutsideDeployZone => "must be inside your deployment zone",
             CommandError::OffMap => "that point is off the map",
             CommandError::BadTarget => "invalid target",
+            CommandError::UnknownFormation => "that unit can't take up that formation",
         })
     }
 }
@@ -71,7 +78,21 @@ impl World {
                 match self.phase {
                     Phase::Deployment => self.units[unit.index()].order = order,
                     Phase::Battle => {
-                        let eta = self.send_courier(side, unit, order);
+                        let eta = self.send_courier(side, unit, Message::Order(order));
+                        events.push(Event::OrderSent { side, unit, eta });
+                    }
+                    Phase::Ended { .. } => return Err(CommandError::WrongPhase),
+                }
+            }
+            Command::Form { unit, formation } => {
+                self.check_own_unit(side, unit)?;
+                if !self.unit_type(unit).formation_ids.contains(&formation) {
+                    return Err(CommandError::UnknownFormation);
+                }
+                match self.phase {
+                    Phase::Deployment => self.units[unit.index()].formation = Some(formation),
+                    Phase::Battle => {
+                        let eta = self.send_courier(side, unit, Message::Form(formation));
                         events.push(Event::OrderSent { side, unit, eta });
                     }
                     Phase::Ended { .. } => return Err(CommandError::WrongPhase),
@@ -154,7 +175,7 @@ impl World {
     }
 
     /// Dispatches a courier and returns its travel time in seconds.
-    fn send_courier(&mut self, side: SideId, unit: UnitId, order: Order) -> u32 {
+    fn send_courier(&mut self, side: SideId, unit: UnitId, message: Message) -> u32 {
         let from = self.sides[side.index()].general;
         let dist = from.distance(self.units[unit.index()].pos);
         let secs = warcomputer::command::courier_secs(dist, &self.era.rules.command);
@@ -162,7 +183,7 @@ impl World {
             id: self.next_courier,
             side,
             unit,
-            order,
+            message,
             from,
             sent: self.tick,
             arrives: self.tick + secs,

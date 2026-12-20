@@ -8,12 +8,12 @@ use std::collections::BTreeMap;
 
 use cw_game::{Game, battles, load_world};
 use cw_pack::Library;
-use warsim::{Command, Gone, MoraleState, Order, Phase, SideId};
+use warsim::{Command, Gone, Message, MoraleState, Order, Phase, SideId};
 use wasm_bindgen::prelude::*;
 
 const UNIT_FIELDS: &[&str] = &[
     "x", "y", "fx", "fy", "men", "morale", "state", "gone", "side", "visible", "order", "ox", "oy", "target", "eta",
-    "fire", "melee", "elev", "routed", "ammo",
+    "fire", "melee", "elev", "routed", "ammo", "form",
 ];
 const COURIER_FIELDS: &[&str] = &["x", "y", "unit", "order", "ox", "oy", "eta"];
 
@@ -173,6 +173,11 @@ impl Battle {
                     (true, Some(left), Some(full)) => (left / full).to_f32(),
                     _ => -1.0,
                 },
+                // Its formation, as an index into `BattleInfo::formations`.
+                match u.formation {
+                    Some(f) if visible => f32::from(f.0),
+                    _ => -1.0,
+                },
             ]);
         }
         out
@@ -184,10 +189,10 @@ impl Battle {
         let mut out = Vec::new();
         for c in w.couriers.iter().filter(|c| c.side == self.viewer) {
             let p = w.courier_pos(c);
-            let (order, o) = match c.order {
-                Order::Hold => (0.0, w.unit(c.unit).pos),
-                Order::Move { to } => (1.0, to),
-                Order::Attack { target } => (2.0, w.unit(target).pos),
+            let (order, o) = match c.message {
+                Message::Order(Order::Hold) | Message::Form(_) => (0.0, w.unit(c.unit).pos),
+                Message::Order(Order::Move { to }) => (1.0, to),
+                Message::Order(Order::Attack { target }) => (2.0, w.unit(target).pos),
             };
             out.extend_from_slice(&[
                 p.x.to_f32(),

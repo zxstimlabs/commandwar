@@ -38,6 +38,7 @@ Each content file is a RON struct whose fields are **sections**:
 | `weapons` | WarSim, WarComputer | Weapons by key: rate of fire, lethality by range, ammunition |
 | `blocks` | WarSim | Block types by key: tags, men, speed, weapon, melee, morale, size |
 | `terrain` | WarSim | Ground by key: name, speed, cover, sight blocked, concealment |
+| `formations` | WarSim | Formations by key: width, depth, speed, density, all-round, time to form, tags |
 | `scenarios` | WarSim | Battles by id: map, sides, armies |
 | `art` | Front-ends only | How the battle is presented, such as `menu_map: "papyrus"` |
 
@@ -56,6 +57,10 @@ A pack names its own things; the engines know no era's words.
   refer to tags, never to type names. Today's packs use `foot`, `mounted` and
   `artillery`; until doctrine comes from packs, WarBrain reads `mounted` and
   `artillery`, and the battle page picks a symbol from them.
+- **Formations** are keyed by name (`"square"`). A block type lists the ones it
+  knows, `formations: ["line", "column", "square"]`, and starts in the first. A
+  formation's `tags` join the block's while it stands in it, so a rule or
+  modifier can name `square` without naming any block type.
 - **Terrain** is keyed by name (`"woods"`), with a `name` players read. A map
   lays ground by those keys, over its `base_ground` (`"open"` when left out).
 

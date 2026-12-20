@@ -210,6 +210,7 @@ export class Controller {
         melee: t.get(i, "melee") >= 0,
         terrain: terrainName(this.info.map, x, y),
         elevation: t.get(i, "elev"),
+        formation: this.info.formations[t.get(i, "form")]?.name ?? null,
         routed: t.get(i, "routed"),
         weapon: u.weapon,
         ammo: own && u.ammo !== null && t.get(i, "ammo") >= 0 ? { left: t.get(i, "ammo") * u.ammo, full: u.ammo } : null,
@@ -490,6 +491,9 @@ export class Controller {
       case "h":
         for (const i of this.selected) this.send({ type: "Order", unit: i, order: { kind: "Hold" } });
         break;
+      case "r":
+        this.nextFormation();
+        break;
       case "g":
         this.selected.clear();
         this.generalSelected = true;
@@ -509,6 +513,16 @@ export class Controller {
       case "e":
         if (this.deploying) this.rotateSelected(k === "q" ? -Math.PI / 4 : Math.PI / 4);
         break;
+    }
+  }
+
+  /** Each selected unit takes up the next formation its type knows. */
+  private nextFormation() {
+    for (const i of this.selected) {
+      const known = this.info.units[i].formations;
+      if (known.length < 2) continue;
+      const now = known.indexOf(this.curr.get(i, "form"));
+      this.send({ type: "Form", unit: i, formation: known[(now + 1) % known.length] });
     }
   }
 

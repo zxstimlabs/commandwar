@@ -44,6 +44,63 @@ impl TerrainId {
     }
 }
 
+/// A formation, by its place in `Era::formations`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct FormationId(pub u8);
+
+impl FormationId {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// How a block stands, from the `formations` section: a line, a column, a square,
+/// a testudo, skirmish order.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormationDef {
+    /// What players read.
+    pub name: String,
+    /// Multiply the block type's width and depth.
+    #[serde(default = "one")]
+    pub frontage: Fx,
+    #[serde(default = "one")]
+    pub depth: Fx,
+    /// Multiplies its marching and charging speed.
+    #[serde(default = "one")]
+    pub speed: Fx,
+    /// Multiplies how packed it is as a target.
+    #[serde(default = "one")]
+    pub density: Fx,
+    /// Faces every way (a square, a hedgehog): it has no flank or rear, and fires
+    /// to every side.
+    #[serde(default)]
+    pub all_round: bool,
+    /// Seconds to take it up from another formation. The block stands still and
+    /// can't fire meanwhile.
+    #[serde(default)]
+    pub form_secs: Fx,
+    /// Tags the block carries while in it, for rules and modifiers.
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// A formation with its key.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Formation {
+    pub key: String,
+    pub def: FormationDef,
+}
+
+impl std::ops::Deref for Formation {
+    type Target = FormationDef;
+    fn deref(&self) -> &FormationDef {
+        &self.def
+    }
+}
+
 /// A kind of ground, from the `terrain` section. Packs name their own kinds.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,6 +130,10 @@ pub struct UnitTypeDef {
     /// `artillery`... Rules and the AI refer to tags, never to type names.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Keys of the `formations` it can take up; it starts in the first. With none
+    /// it has one way of standing, and no formation changes it.
+    #[serde(default)]
+    pub formations: Vec<String>,
     pub men: u32,
     /// Marching speed in m/s.
     pub speed: Fx,
@@ -143,12 +204,14 @@ pub struct UnitTypeId(pub u16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct WeaponId(pub u16);
 
-/// A unit type with its weapon resolved.
+/// A unit type with its weapon and formations resolved.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UnitType {
     pub key: String,
     pub def: UnitTypeDef,
     pub weapon: Option<WeaponId>,
+    /// The formations it can take up; it starts in the first.
+    pub formation_ids: Vec<FormationId>,
 }
 
 impl std::ops::Deref for UnitType {
@@ -182,11 +245,14 @@ pub struct Era {
     pub unit_types: Vec<UnitType>,
     /// Indexed by `TerrainId`, in key order.
     pub terrain: Vec<Terrain>,
+    /// Indexed by `FormationId`, in key order.
+    pub formations: Vec<Formation>,
 }
 
 impl Era {
-    /// Reads the `rules` (optional), `weapons`, `blocks` and `terrain` sections of
-    /// merged War Pack content; `section` returns one as RON text.
+    /// Reads the `rules` and `formations` (both optional), `weapons`, `blocks` and
+    /// `terrain` sections of merged War Pack content; `section` returns one as RON
+    /// text.
     pub fn load(section: impl Fn(&str) -> Option<String>) -> Result<Era, LoadError> {
         let need = |name: &str| section(name).ok_or_else(|| LoadError(format!("the packs have no `{name}` section")));
         let rules = match section("rules") {
@@ -198,6 +264,10 @@ impl Era {
             parse_ron("weapons", &need("weapons")?)?,
             parse_ron("blocks", &need("blocks")?)?,
             parse_ron("terrain", &need("terrain")?)?,
+            match section("formations") {
+                Some(src) => parse_ron("formations", &src)?,
+                None => BTreeMap::new(),
+            },
         )
     }
 
@@ -206,7 +276,20 @@ impl Era {
         weapons: BTreeMap<String, WeaponProfile>,
         blocks: BTreeMap<String, UnitTypeDef>,
         terrain: BTreeMap<String, TerrainDef>,
+        formations: BTreeMap<String, FormationDef>,
     ) -> Result<Era, LoadError> {
+        if formations.len() > usize::from(u8::MAX) {
+            return err("formations: at most 255");
+        }
+        for (key, f) in &formations {
+            let positive = [f.frontage, f.depth, f.density].iter().all(|v| *v > Fx::ZERO);
+            if !positive || f.speed < Fx::ZERO || f.form_secs < Fx::ZERO {
+                return err(format!(
+                    "formation {key}: frontage, depth and density must be positive; speed and form_secs can't be negative"
+                ));
+            }
+        }
+        let formation_keys: Vec<&String> = formations.keys().collect();
         let weapon_keys: Vec<&String> = weapons.keys().collect();
         for (key, w) in &weapons {
             if w.lethality.is_empty() {
@@ -234,9 +317,16 @@ impl Era {
             if t.armor < Fx::ZERO || t.armor >= Fx::ONE {
                 return err(format!("block {key}: armor must be in 0..1"));
             }
+            let mut formation_ids = Vec::new();
+            for f in &t.formations {
+                match formation_keys.iter().position(|k| *k == f) {
+                    Some(i) => formation_ids.push(FormationId(i as u8)),
+                    None => return err(format!("block {key}: unknown formation {f}")),
+                }
+            }
             let mut def = t.clone();
             def.charge_distance.get_or_insert(rules.combat.charge_distance);
-            unit_types.push(UnitType { key: key.clone(), def, weapon });
+            unit_types.push(UnitType { key: key.clone(), def, weapon, formation_ids });
         }
         if terrain.len() > usize::from(u8::MAX) {
             return err("terrain: at most 255 kinds");
@@ -255,7 +345,8 @@ impl Era {
             }
             kinds.push(Terrain { key, def });
         }
-        Ok(Era { rules, weapons: weapons.into_values().collect(), unit_types, terrain: kinds })
+        let formations = formations.into_iter().map(|(key, def)| Formation { key, def }).collect();
+        Ok(Era { rules, weapons: weapons.into_values().collect(), unit_types, terrain: kinds, formations })
     }
 
     pub fn unit_type(&self, id: UnitTypeId) -> &UnitType {
@@ -272,6 +363,14 @@ impl Era {
 
     pub fn terrain(&self, id: TerrainId) -> &Terrain {
         &self.terrain[id.index()]
+    }
+
+    pub fn formation(&self, id: FormationId) -> &Formation {
+        &self.formations[id.index()]
+    }
+
+    pub fn formation_id(&self, key: &str) -> Option<FormationId> {
+        self.formations.iter().position(|f| f.key == key).map(|i| FormationId(i as u8))
     }
 
     pub fn terrain_id(&self, key: &str) -> Option<TerrainId> {

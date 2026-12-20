@@ -20,6 +20,8 @@ export interface SelectionDetail {
   melee: boolean;
   terrain: string;
   elevation: number;
+  /** How it stands, when its type has formations. */
+  formation: string | null;
   routed: number;
   /** Missile weapon, if any, and how many each man has left of how many. */
   weapon: string | null;
@@ -152,7 +154,7 @@ export class Hud {
     }
     return `<div class="card ${u.own ? "own" : "enemy"}">
       <h3>${esc(u.name)}</h3>
-      <p class="dim">${esc(u.type)}${u.armor > 0 ? ` · armour ${Math.round(u.armor * 100)}%` : ""} · ${esc(u.terrain)}, ${u.elevation.toFixed(0)} m</p>
+      <p class="dim">${esc(u.type)}${u.formation ? ` in ${esc(u.formation.toLowerCase())}` : ""}${u.armor > 0 ? ` · armour ${Math.round(u.armor * 100)}%` : ""} · ${esc(u.terrain)}, ${u.elevation.toFixed(0)} m</p>
       ${u.own ? `<div class="row"><span>Men</span><div class="meter"><span style="width:${strength}%"></span></div><b>${u.men}</b></div>` : ""}
       ${lines.join("")}
     </div>`;

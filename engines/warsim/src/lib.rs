@@ -27,13 +27,13 @@ mod step;
 mod world;
 
 pub use command::{Command, CommandError};
-pub use data::{Era, LoadError, Rect, Scenario, Terrain, TerrainId, UnitType, UnitTypeId};
+pub use data::{Era, Formation, FormationId, LoadError, Rect, Scenario, Terrain, TerrainId, UnitType, UnitTypeId};
 pub use event::{EndReason, Event};
-pub use info::{BattleInfo, MapInfo, SideInfo, UnitInfo};
+pub use info::{BattleInfo, FormationInfo, MapInfo, SideInfo, UnitInfo};
 pub use map::Map;
 pub use perception::{OwnUnit, Perception, SeenEnemy};
 pub use warcomputer::{Losses, MoraleState};
-pub use world::{Courier, Gone, Order, Phase, Side, SideId, TICK_SECS, Unit, UnitId, World};
+pub use world::{Courier, Gone, Message, Order, Phase, Side, SideId, TICK_SECS, Unit, UnitId, World};
 
 // Make sure the exported TypeScript types include everything the front-end sends
 // and receives.

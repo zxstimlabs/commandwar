@@ -13,7 +13,7 @@ use warcomputer::{
 };
 
 use crate::event::{EndReason, Event};
-use crate::world::{Gone, Order, Phase, SPOT_EVERY, SideId, TARGET_HEIGHT, TICK_SECS, UnitId, World};
+use crate::world::{Gone, Message, Order, Phase, SPOT_EVERY, SideId, TARGET_HEIGHT, TICK_SECS, UnitId, World};
 
 /// What a unit means to do this tick.
 #[derive(Clone, Copy, Debug)]
@@ -85,11 +85,23 @@ impl World {
         let (arrived, riding): (Vec<_>, Vec<_>) = self.couriers.drain(..).partition(|c| c.arrives <= tick);
         self.couriers = riding;
         for c in arrived {
-            let target_gone = matches!(c.order, Order::Attack { target } if !self.units[target.index()].active());
+            let target_gone =
+                matches!(c.message, Message::Order(Order::Attack { target }) if !self.units[target.index()].active());
+            let form_secs = match c.message {
+                Message::Form(f) => self.era.formation(f).form_secs,
+                Message::Order(_) => Fx::ZERO,
+            };
             let u = &mut self.units[c.unit.index()];
             match u {
                 u if u.fighting() && !target_gone => {
-                    u.order = c.order;
+                    match c.message {
+                        Message::Order(order) => u.order = order,
+                        Message::Form(f) if u.formation != Some(f) => {
+                            u.formation = Some(f);
+                            u.formed_at = tick + whole_secs(form_secs);
+                        }
+                        Message::Form(_) => {}
+                    }
                     events.push(Event::OrderReceived { side: c.side, unit: c.unit });
                 }
                 _ => events.push(Event::OrderLost { side: c.side, unit: c.unit }),
@@ -182,13 +194,18 @@ impl World {
         if let Some(m) = u.melee_with {
             return Intent::stay(u.pos, Some(self.units[m.index()].pos - u.pos));
         }
+        if self.tick < u.formed_at {
+            // Taking up a new formation: it stands, and can't shoot.
+            return Intent { dest: u.pos, face: None, busy: true, fleeing: false };
+        }
+        let pace = self.formation_of(u.id).map_or(Fx::ONE, |f| f.speed);
         match u.order {
             Order::Hold => Intent::stay(u.pos, self.auto_face(i)),
             Order::Move { to } => {
                 if !u.state.will_advance() && self.toward_enemy(i, to) {
                     return Intent::stay(u.pos, self.auto_face(i));
                 }
-                self.plan_march(i, to, t.speed, None)
+                self.plan_march(i, to, t.speed * pace, None)
             }
             Order::Attack { target } => {
                 let tgt = &self.units[target.index()];
@@ -208,7 +225,7 @@ impl World {
                 let speed = match t.charge_speed {
                     Some(c) if engage.is_zero() && dist <= t.charge_distance() => c,
                     _ => t.speed,
-                };
+                } * pace;
                 let dest = tgt.pos - to_target.normalize_or_zero() * (stand_off - Fx::from_int(5));
                 self.plan_march(i, dest, speed, Some(target.index()))
             }
@@ -239,7 +256,7 @@ impl World {
             return None;
         }
         let range = self.era.weapon(w).max_range();
-        let in_front = |j: usize| Aspect::of(u.pos, u.facing, self.units[j].pos) == Aspect::Front;
+        let in_front = |j: usize| self.struck_on(u.id, self.units[j].pos) == Aspect::Front;
         let visible = |j: usize| self.units[j].fighting() && self.units[j].seen_by(u.side);
         let (j, dist) = self.nearest_enemy(i, visible)?;
         if dist > range || in_front(j) {
@@ -276,14 +293,14 @@ impl World {
     /// through a friend, or past an enemy's front rank. Routing troops ignore this.
     fn blocked(&self, i: usize, dest: Vec2, target: Option<usize>) -> bool {
         let u = &self.units[i];
-        let width = self.era.unit_type(u.kind).frontage;
+        let width = self.frontage(u.id);
         let melee_range = self.era.rules.combat.melee_range;
         self.units.iter().enumerate().any(|(j, o)| {
             if j == i || Some(j) == target || !o.fighting() {
                 return false;
             }
             let min = if o.side == u.side {
-                ((width + self.era.unit_type(o.kind).frontage) / 4).max(melee_range)
+                ((width + self.frontage(o.id)) / 4).max(melee_range)
             } else {
                 melee_range - Fx::from_int(5)
             };
@@ -356,7 +373,7 @@ impl World {
                     && e.active()
                     && e.seen_by(u.side)
                     && u.pos.distance_sq(e.pos) <= range * range
-                    && Aspect::of(u.pos, u.facing, e.pos) == Aspect::Front
+                    && self.struck_on(u.id, e.pos) == Aspect::Front
             };
             let preferred = match u.order {
                 Order::Attack { target } if can_hit(target.index()) => Some(target.index()),
@@ -375,7 +392,8 @@ impl World {
                 height_diff: self.map.height_at(u.pos) - self.map.height_at(e.pos),
                 target_cover: self.era.terrain(self.map.terrain_at(e.pos)).cover,
                 target_armor: self.era.unit_type(e.kind).armor,
-                target_density: self.era.unit_type(e.kind).density,
+                target_density: self.era.unit_type(e.kind).density
+                    * self.formation_of(e.id).map_or(Fx::ONE, |f| f.density),
             };
             targets[i] = Some(UnitId(j as u32));
             spent[i] = weapon.rate_per_min * TICK_SECS / 60;
@@ -386,7 +404,7 @@ impl World {
                     casualties,
                     captured: 0,
                     weapon_shock: weapon.shock,
-                    aspect: Aspect::of(e.pos, e.facing, u.pos),
+                    aspect: self.struck_on(e.id, u.pos),
                     attacker_elevation: self.map.height_at(u.pos),
                     direct_shock: Fx::ZERO,
                 });
@@ -444,7 +462,7 @@ impl World {
                 }
                 continue;
             }
-            let aspect = Aspect::of(e.pos, e.facing, u.pos);
+            let aspect = self.struck_on(e.id, u.pos);
             let height_diff = self.map.height_at(u.pos) - self.map.height_at(e.pos);
             if u.moving && t.charge_impact > Fx::ZERO {
                 let shock = charge_shock(
@@ -508,7 +526,7 @@ impl World {
                     melee: self.era.unit_type(u.kind).melee,
                     effectiveness: u.state.effectiveness(&rules.morale),
                     elevation: self.map.height_at(u.pos),
-                    struck_on: Aspect::of(u.pos, u.facing, o.pos),
+                    struck_on: self.struck_on(u.id, o.pos),
                     cover: self.era.terrain(self.map.terrain_at(u.pos)).cover,
                     armor: self.era.unit_type(u.kind).armor,
                 }
@@ -682,7 +700,7 @@ impl World {
             let target_gone = match u.order {
                 Order::Attack { target } => {
                     let e = &self.units[target.index()];
-                    let tags = self.era.unit_type(u.kind).tags();
+                    let tags = self.tags(u.id);
                     // Formed infantry can't catch running men; it halts rather than chase.
                     !e.active()
                         || (e.state == MoraleState::Routing
@@ -727,6 +745,12 @@ impl World {
         let shares: Vec<Fx> = self.sides.iter().map(|s| self.fighting_share(s.id)).collect();
         points_winner(&shares, &self.era.rules.outcome).map(|i| self.sides[i].id)
     }
+}
+
+/// Whole ticks to cover `secs`, rounded up.
+fn whole_secs(secs: Fx) -> u32 {
+    let t = secs / TICK_SECS;
+    (t.floor_int() + i64::from(!t.fract().is_zero())).clamp(0, i64::from(u32::MAX / 2)) as u32
 }
 
 /// Rotates a unit vector by `angle` radians (small angles; Taylor series).

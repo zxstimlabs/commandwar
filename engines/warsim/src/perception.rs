@@ -5,7 +5,7 @@
 use cw_math::{Fx, Vec2};
 use warcomputer::MoraleState;
 
-use crate::data::{Era, Rect, UnitTypeId};
+use crate::data::{Era, FormationId, Rect, UnitTypeId};
 use crate::map::Map;
 use crate::world::{Order, Phase, SideId, UnitId, World};
 
@@ -21,6 +21,7 @@ pub struct OwnUnit {
     pub morale: Fx,
     pub state: MoraleState,
     pub order: Order,
+    pub formation: Option<FormationId>,
     /// A courier is riding to this unit with a new order.
     pub order_pending: bool,
     pub in_melee: bool,
@@ -37,6 +38,8 @@ pub struct SeenEnemy {
     pub elevation: Fx,
     pub men: u32,
     pub state: MoraleState,
+    /// How it stands: plain to see.
+    pub formation: Option<FormationId>,
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +81,7 @@ impl World {
                 morale: u.morale,
                 state: u.state,
                 order: u.order,
+                formation: u.formation,
                 order_pending: self.pending_orders(u.id).next().is_some(),
                 in_melee: u.melee_with.is_some(),
                 ammo: u.ammo,
@@ -95,6 +99,7 @@ impl World {
                 elevation: self.map.height_at(u.pos),
                 men: u.men,
                 state: u.state,
+                formation: u.formation,
             })
             .collect();
         Perception {

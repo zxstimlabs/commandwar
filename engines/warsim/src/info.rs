@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use crate::data::Rect;
+use crate::data::{FormationId, Rect};
 use crate::world::{SideId, TICK_SECS, UnitId, World};
 
 #[derive(Clone, Debug, Serialize)]
@@ -18,8 +18,21 @@ pub struct BattleInfo {
     /// An army quits the field when the share of its men in fighting units drops below this.
     pub army_breaks_below: f64,
     pub map: MapInfo,
+    /// Every formation in the War Packs, indexed by `FormationId`.
+    pub formations: Vec<FormationInfo>,
     pub sides: Vec<SideInfo>,
     pub units: Vec<UnitInfo>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct FormationInfo {
+    /// The War Packs' key, for choosing art.
+    pub key: String,
+    pub name: String,
+    /// Multipliers on a unit's frontage and depth.
+    pub frontage: f64,
+    pub depth: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -59,8 +72,11 @@ pub struct UnitInfo {
     /// The block type's tags, such as `foot` or `mounted`, for choosing art.
     pub tags: Vec<String>,
     pub start_men: u32,
+    /// In the unit's type's first formation, or its only way of standing.
     pub frontage: f64,
     pub depth: f64,
+    /// The formations it can take up, the first being the one it starts in.
+    pub formations: Vec<FormationId>,
     /// Longest weapon range in metres; 0 for units without missile weapons.
     pub range: f64,
     /// Name of its missile weapon, if any.
@@ -94,6 +110,17 @@ impl World {
                 terrain_names: self.era.terrain.iter().map(|t| t.name.clone()).collect(),
                 heights: m.heights.iter().map(|h| h.to_f32()).collect(),
             },
+            formations: self
+                .era
+                .formations
+                .iter()
+                .map(|f| FormationInfo {
+                    key: f.key.clone(),
+                    name: f.name.clone(),
+                    frontage: f.frontage.to_f64(),
+                    depth: f.depth.to_f64(),
+                })
+                .collect(),
             sides: self
                 .sides
                 .iter()
@@ -118,6 +145,7 @@ impl World {
                         start_men: u.start_men,
                         frontage: t.frontage.to_f64(),
                         depth: t.depth.to_f64(),
+                        formations: t.formation_ids.clone(),
                         range: t.weapon.map_or(0.0, |w| self.era.weapon(w).max_range().to_f64()),
                         weapon: t.weapon.map(|w| self.era.weapon(w).name.clone()),
                         ammo: t.weapon.and_then(|w| self.era.weapon(w).ammo).map(|a| a.to_f64()),

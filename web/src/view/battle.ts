@@ -8,7 +8,7 @@ import { FOG_SCALE, FogCanvas, Heights, TERRAIN_MPP, paintTerrain } from "./terr
 
 export const UNIT_FIELDS = [
   "x", "y", "fx", "fy", "men", "morale", "state", "gone", "side", "visible",
-  "order", "ox", "oy", "target", "eta", "fire", "melee", "elev", "routed", "ammo",
+  "order", "ox", "oy", "target", "eta", "fire", "melee", "elev", "routed", "ammo", "form",
 ] as const;
 export const COURIER_FIELDS = ["x", "y", "unit", "order", "ox", "oy", "eta"] as const;
 export type UnitField = (typeof UNIT_FIELDS)[number];
@@ -100,13 +100,13 @@ class UnitSprite {
     this.label.addChild(this.name, this.bar);
   }
 
-  draw(widthM: number, state: number, selected: boolean, melee: boolean, morale: number) {
-    const key = `${Math.round(widthM)}|${state}|${selected}|${melee}|${Math.round(morale * 20)}`;
+  draw(widthM: number, depthM: number, state: number, selected: boolean, melee: boolean, morale: number) {
+    const key = `${Math.round(widthM)}|${Math.round(depthM)}|${state}|${selected}|${melee}|${Math.round(morale * 20)}`;
     if (key === this.key) return;
     this.key = key;
     const g = this.body;
     const w = widthM;
-    const d = this.info.depth;
+    const d = depthM;
     const routing = state === ROUTING;
     g.clear();
     if (selected) {
@@ -168,7 +168,10 @@ export class BattleView {
   readonly unitStride: number;
   readonly courierStride: number;
   /** Last known positions of enemies that went out of sight. */
-  private readonly ghosts = new Map<number, { x: number; y: number; fx: number; fy: number; tick: number }>();
+  private readonly ghosts = new Map<
+    number,
+    { x: number; y: number; fx: number; fy: number; form: number; tick: number }
+  >();
   private ghostLayer = new Graphics();
 
   private constructor(
@@ -252,9 +255,15 @@ export class BattleView {
     this.fogTexture.source.update();
   }
 
-  unitWidth(i: number, men: number): number {
+  /** Width in metres: the formation's, narrowing as the unit loses men. */
+  unitWidth(i: number, men: number, form: number): number {
     const u = this.info.units[i];
-    return u.frontage * Math.max(0.35, Math.min(1, men / u.start_men));
+    const f = this.info.formations[form]?.frontage ?? 1;
+    return u.frontage * f * Math.max(0.35, Math.min(1, men / u.start_men));
+  }
+
+  unitDepth(i: number, form: number): number {
+    return this.info.units[i].depth * (this.info.formations[form]?.depth ?? 1);
   }
 
   /** The unit under a world point, among those `accept` allows. */
@@ -272,8 +281,8 @@ export class BattleView {
       const dy = wy - y;
       const along = dx * -fy + dy * fx;
       const back = -(dx * fx + dy * fy);
-      const w = this.unitWidth(i, t.get(i, "men")) / 2 + slop;
-      const d = this.info.units[i].depth / 2 + slop;
+      const w = this.unitWidth(i, t.get(i, "men"), t.get(i, "form")) / 2 + slop;
+      const d = this.unitDepth(i, t.get(i, "form")) / 2 + slop;
       if (Math.abs(along) <= w && Math.abs(back) <= d) {
         const dist = dx * dx + dy * dy;
         if (dist < bestD) {
@@ -319,7 +328,14 @@ export class BattleView {
       if (side !== this.viewer && !s.ended) {
         if (visible) this.ghosts.delete(i);
         else if (prev.get(i, "visible") > 0 && !this.ghosts.has(i)) {
-          this.ghosts.set(i, { x: prev.get(i, "x"), y: prev.get(i, "y"), fx: prev.get(i, "fx"), fy: prev.get(i, "fy"), tick: s.tick });
+          this.ghosts.set(i, {
+            x: prev.get(i, "x"),
+            y: prev.get(i, "y"),
+            fx: prev.get(i, "fx"),
+            fy: prev.get(i, "fy"),
+            form: prev.get(i, "form"),
+            tick: s.tick,
+          });
         }
       }
       const show = !gone && (visible || s.ended);
@@ -330,7 +346,15 @@ export class BattleView {
       const fx = lerp(i, "fx");
       const fy = lerp(i, "fy");
       const state = curr.get(i, "state");
-      sp.draw(this.unitWidth(i, curr.get(i, "men")), state, s.selected.has(i), curr.get(i, "melee") >= 0, curr.get(i, "morale"));
+      const form = curr.get(i, "form");
+      sp.draw(
+        this.unitWidth(i, curr.get(i, "men"), form),
+        this.unitDepth(i, form),
+        state,
+        s.selected.has(i),
+        curr.get(i, "melee") >= 0,
+        curr.get(i, "morale"),
+      );
       sp.body.position.set(p.x, p.y);
       sp.body.rotation = Math.atan2(fy, fx) + Math.PI / 2;
       if (state === ROUTING) sp.body.alpha = 0.55 + 0.45 * Math.abs(Math.sin(performance.now() / 180));
@@ -346,8 +370,9 @@ export class BattleView {
         this.ghosts.delete(i);
         continue;
       }
-      const w = this.unitWidth(i, curr.get(i, "men")) / 2;
-      const d = this.info.units[i].depth / 2;
+      // Drawn as it stood when last seen; how it stands now is unknown.
+      const w = this.unitWidth(i, curr.get(i, "men"), g.form) / 2;
+      const d = this.unitDepth(i, g.form) / 2;
       const rx = -g.fy;
       const ry = g.fx;
       const corners = [
