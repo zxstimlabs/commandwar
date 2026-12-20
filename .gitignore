@@ -2,4 +2,9 @@
 node_modules/
 /web/dist/
 /web/src/wasm-pkg/
+# Cloudflare CLI build output and local state.
+.cloudflare/
+# Local credentials for cf; never commit these.
+.env
+.env.*
 .DS_Store

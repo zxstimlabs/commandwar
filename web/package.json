@@ -11,12 +11,14 @@
     "dev": "bun run wasm && vite",
     "build": "bun run wasm && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "deploy": "cf deploy ./dist"
   },
   "dependencies": {
     "pixi.js": "^8.23.0"
   },
   "devDependencies": {
+    "cf": "^1.1.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.4"
   }
