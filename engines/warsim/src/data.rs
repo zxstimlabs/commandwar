@@ -70,6 +70,38 @@ impl LinkId {
     }
 }
 
+/// A signal, by its place in `Era::signals`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct SignalId(pub u8);
+
+impl SignalId {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// A signal, from the `signals` section: a call every command within reach of
+/// its link hears at once, such as a trumpet call, flags, a flare or a radio
+/// net. Directives can wait for one.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignalDef {
+    /// What players read: "Sound the advance".
+    pub name: String,
+    /// The key of the link it goes out over.
+    pub link: String,
+}
+
+/// A signal with its key and link.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Signal {
+    pub key: String,
+    pub name: String,
+    pub link: LinkId,
+}
+
 /// A link with its key.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Link {
@@ -311,10 +343,28 @@ pub struct Era {
     /// Indexed by `LinkId`, in key order. A pack with no `links` has one: a
     /// mounted courier.
     pub links: Vec<Link>,
+    /// The links between the general and his commanders, in order of
+    /// preference: the rules' `command.links`, or every link.
+    pub command_links: Vec<LinkId>,
+    /// Indexed by `SignalId`, in key order.
+    pub signals: Vec<Signal>,
+}
+
+/// The War Pack sections an era is made from, parsed but not yet checked.
+#[derive(Clone, Debug, Default)]
+pub struct EraDef {
+    pub rules: Rules,
+    pub weapons: BTreeMap<String, WeaponProfile>,
+    pub blocks: BTreeMap<String, UnitTypeDef>,
+    pub terrain: BTreeMap<String, TerrainDef>,
+    pub formations: BTreeMap<String, FormationDef>,
+    pub modifiers: BTreeMap<String, Modifier>,
+    pub links: BTreeMap<String, LinkDef>,
+    pub signals: BTreeMap<String, SignalDef>,
 }
 
 impl Era {
-    /// Reads the `rules`, `formations`, `modifiers` and `links` (all optional),
+    /// Reads the `rules`, `formations`, `modifiers`, `links` and `signals` (all optional),
     /// `weapons`, `blocks` and `terrain` sections of merged War Pack content; `section` returns
     /// one as RON text.
     pub fn load(section: impl Fn(&str) -> Option<String>) -> Result<Era, LoadError> {
@@ -323,35 +373,22 @@ impl Era {
             Some(src) => parse_ron("rules", &src)?,
             None => Rules::default(),
         };
-        Era::compile(
+        // A section left out is an empty map.
+        let map = |name: &str| section(name).unwrap_or_else(|| "{}".into());
+        Era::compile(EraDef {
             rules,
-            parse_ron("weapons", &need("weapons")?)?,
-            parse_ron("blocks", &need("blocks")?)?,
-            parse_ron("terrain", &need("terrain")?)?,
-            match section("formations") {
-                Some(src) => parse_ron("formations", &src)?,
-                None => BTreeMap::new(),
-            },
-            match section("modifiers") {
-                Some(src) => parse_ron("modifiers", &src)?,
-                None => BTreeMap::new(),
-            },
-            match section("links") {
-                Some(src) => parse_ron("links", &src)?,
-                None => BTreeMap::new(),
-            },
-        )
+            weapons: parse_ron("weapons", &need("weapons")?)?,
+            blocks: parse_ron("blocks", &need("blocks")?)?,
+            terrain: parse_ron("terrain", &need("terrain")?)?,
+            formations: parse_ron("formations", &map("formations"))?,
+            modifiers: parse_ron("modifiers", &map("modifiers"))?,
+            links: parse_ron("links", &map("links"))?,
+            signals: parse_ron("signals", &map("signals"))?,
+        })
     }
 
-    pub fn compile(
-        rules: Rules,
-        weapons: BTreeMap<String, WeaponProfile>,
-        blocks: BTreeMap<String, UnitTypeDef>,
-        terrain: BTreeMap<String, TerrainDef>,
-        formations: BTreeMap<String, FormationDef>,
-        modifiers: BTreeMap<String, Modifier>,
-        mut links: BTreeMap<String, LinkDef>,
-    ) -> Result<Era, LoadError> {
+    pub fn compile(def: EraDef) -> Result<Era, LoadError> {
+        let EraDef { rules, weapons, blocks, terrain, formations, modifiers, mut links, signals } = def;
         if links.is_empty() {
             links.insert("courier".into(), LinkDef { name: "Courier".into(), ..LinkDef::default() });
         }
@@ -381,6 +418,16 @@ impl Era {
         if general_links.is_empty() {
             general_links = (0..links.len()).map(|i| LinkId(i as u8)).collect();
         }
+        if signals.len() > usize::from(u8::MAX) {
+            return err("signals: at most 255");
+        }
+        let signals = signals
+            .into_iter()
+            .map(|(key, s)| {
+                let link = resolve_links(&format!("signal {key}"), std::slice::from_ref(&s.link))?[0];
+                Ok(Signal { key, name: s.name, link })
+            })
+            .collect::<Result<Vec<_>, LoadError>>()?;
         if formations.len() > usize::from(u8::MAX) {
             return err("formations: at most 255");
         }
@@ -501,6 +548,8 @@ impl Era {
                     Link { key, def }
                 })
                 .collect(),
+            command_links: general_links,
+            signals,
         })
     }
 
@@ -530,6 +579,10 @@ impl Era {
 
     pub fn link(&self, id: LinkId) -> &Link {
         &self.links[id.index()]
+    }
+
+    pub fn signal(&self, id: SignalId) -> &Signal {
+        &self.signals[id.index()]
     }
 
     pub fn terrain_id(&self, key: &str) -> Option<TerrainId> {
@@ -571,6 +624,26 @@ pub struct UnitDef {
     /// How tired it starts, 0..1: an army that force-marched arrives tired.
     #[serde(default)]
     pub fatigue: Fx,
+    /// The key of the side's command it starts in; under the general when left
+    /// out.
+    #[serde(default)]
+    pub command: Option<String>,
+}
+
+/// A command: a group of blocks under one commander, such as a wing, a corps or
+/// a reserve. Commands nest.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandDef {
+    /// For blocks and other commands to name it by.
+    pub key: String,
+    /// What players read: "Right wing", "I Corps (d'Erlon)".
+    pub name: String,
+    /// The key of the command it belongs to; the general's own when left out.
+    #[serde(default)]
+    pub under: Option<String>,
+    /// Where its commander starts.
+    pub pos: Vec2,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -585,6 +658,10 @@ pub struct SideDef {
     /// army (Gallic hosts charged; others waited), not of the AI's skill.
     #[serde(default)]
     pub aggression: Option<Fx>,
+    /// The commands the general leads through commanders. Blocks in none are
+    /// under the general himself.
+    #[serde(default)]
+    pub commands: Vec<CommandDef>,
     pub units: Vec<UnitDef>,
 }
 
@@ -626,9 +703,36 @@ impl Scenario {
         }
         let map = Map::build(&def.map, |key| era.terrain_id(key))?;
         let bounds = map.bounds();
+        let commands: usize = def.sides.iter().map(|s| s.commands.len()).sum();
+        if commands > usize::from(u8::MAX) {
+            return err("at most 255 commands in all");
+        }
         for side in &def.sides {
             if !bounds.contains(side.general) {
                 return err(format!("{}: general is off the map", side.name));
+            }
+            let key = |k: &str| side.commands.iter().position(|c| c.key == k);
+            for (i, c) in side.commands.iter().enumerate() {
+                if key(&c.key) != Some(i) {
+                    return err(format!("{} / {}: two commands with this key", side.name, c.key));
+                }
+                if !bounds.contains(c.pos) {
+                    return err(format!("{} / {}: commander is off the map", side.name, c.key));
+                }
+                // Each command must sit under an earlier one, so there are no loops.
+                if let Some(up) = &c.under
+                    && key(up).is_none_or(|j| j >= i)
+                {
+                    return err(format!("{} / {}: `under` must name a command listed before it", side.name, c.key));
+                }
+            }
+            if let Some(u) = side.units.iter().find(|u| u.command.as_deref().is_some_and(|k| key(k).is_none())) {
+                return err(format!(
+                    "{} / {}: no command named {}",
+                    side.name,
+                    u.name,
+                    u.command.as_deref().unwrap_or("")
+                ));
             }
             for u in &side.units {
                 if era.unit_type_id(&u.kind).is_none() {

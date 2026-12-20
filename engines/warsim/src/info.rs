@@ -4,8 +4,8 @@
 
 use serde::Serialize;
 
-use crate::data::{FormationId, Rect};
-use crate::world::{SideId, TICK_SECS, UnitId, World};
+use crate::data::{FormationId, Rect, SignalId};
+use crate::world::{LeaderId, SideId, TICK_SECS, UnitId, World};
 
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -30,6 +30,30 @@ pub struct BattleInfo {
     pub types: Vec<TypeInfo>,
     /// The viewer's own blocks only. The enemy's are known only as contacts.
     pub units: Vec<UnitInfo>,
+    /// The viewer's commanders, in `LeaderId` order.
+    pub leaders: Vec<LeaderInfo>,
+    /// The signals the War Packs define, indexed by `SignalId`.
+    pub signals: Vec<SignalInfo>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct LeaderInfo {
+    pub id: LeaderId,
+    /// What players read: "Right wing".
+    pub name: String,
+    /// The commander above him; none when he answers to the general.
+    pub superior: Option<LeaderId>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct SignalInfo {
+    pub id: SignalId,
+    pub key: String,
+    pub name: String,
+    /// The link it goes out over, as an index into `links`.
+    pub link: u8,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -208,6 +232,24 @@ impl World {
                         engage_range: t.engage_range.to_f64(),
                         armor: t.armor.to_f64(),
                     }
+                })
+                .collect(),
+            leaders: self
+                .leaders
+                .iter()
+                .filter(|l| l.side == viewer)
+                .map(|l| LeaderInfo { id: l.id, name: l.name.clone(), superior: l.superior })
+                .collect(),
+            signals: self
+                .era
+                .signals
+                .iter()
+                .enumerate()
+                .map(|(i, s)| SignalInfo {
+                    id: SignalId(i as u8),
+                    key: s.key.clone(),
+                    name: s.name.clone(),
+                    link: s.link.0,
                 })
                 .collect(),
         }

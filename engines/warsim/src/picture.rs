@@ -1,9 +1,9 @@
-//! Each side's picture of the battle: what its general believes, as opposed to
-//! the truth WarSim holds. Enemy blocks appear as contacts with ids of their own,
-//! estimated positions and strengths and guessed types, so nothing a side is
-//! shown reveals an enemy block's true identity. The side's own blocks are in the
-//! fog too: the general knows each as of its last report, or live while he can
-//! see it himself.
+//! Pictures of the battle: what a general, or one of his commanders, believes,
+//! as opposed to the truth WarSim holds. Enemy blocks appear as contacts with ids
+//! of their own, estimated positions and strengths and guessed types, so nothing
+//! a side is shown reveals an enemy block's true identity. The side's own blocks
+//! and commanders are in the fog too: each is known as of its last report, or
+//! live while the picture's holder can see it himself.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +14,8 @@ use warcomputer::cohesion::Cohesion;
 use warcomputer::intel::{aged_error, estimate, lost};
 
 use crate::data::{FormationId, LinkId, UnitTypeId};
-use crate::world::{Gone, Order, SideId, UnitId, World};
+use crate::directive::Directive;
+use crate::world::{Gone, LeaderId, Order, Post, SideId, UnitId, World};
 
 /// An enemy contact, numbered by the side that sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -74,9 +75,11 @@ impl Contact {
     }
 }
 
-/// What a general believes about one of his own blocks.
+/// What a general or commander believes about one of his side's blocks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OwnEntry {
+    /// The command it was in; `None` for the general's own.
+    pub leader: Option<LeaderId>,
     pub pos: Vec2,
     pub facing: Vec2,
     pub men: u32,
@@ -84,19 +87,32 @@ pub struct OwnEntry {
     pub state: MoraleState,
     pub cohesion: Cohesion,
     pub formation: Option<FormationId>,
-    /// The order it was carrying out.
-    pub order: Order,
+    /// The order it was carrying out; see `Picture::order_of`.
+    pub(crate) order: Order,
+    /// The block its attack order was aimed at, and the one it was firing at.
+    pub(crate) target: Option<UnitId>,
+    pub(crate) firing: Option<UnitId>,
     pub ammo: Option<Fx>,
     pub in_melee: bool,
-    /// The contact it was firing at.
-    pub firing_at: Option<ContactId>,
     pub times_routed: u8,
     pub gone: Option<Gone>,
     /// The tick all this was true.
     pub seen: u32,
-    /// The tick it reached the general.
+    /// The tick it reached the picture's holder.
     pub arrived: u32,
-    /// The link its report came by; `None` when the general saw it himself.
+    /// The link its report came by; `None` when the holder saw it himself.
+    pub by: Option<LinkId>,
+}
+
+/// What a general or commander believes about one of his side's commanders.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LeaderEntry {
+    pub pos: Vec2,
+    /// The directive he was carrying out, and how many were waiting.
+    pub directive: Option<Directive>,
+    pub waiting: u8,
+    pub seen: u32,
+    pub arrived: u32,
     pub by: Option<LinkId>,
 }
 
@@ -119,16 +135,18 @@ pub struct Observation {
     pub(crate) seen: u32,
 }
 
-/// A block's report to its general: how it stands, what it sees of the enemy,
-/// and the order it is acknowledging, by the tick that order was sent.
+/// A report to a superior: how the sender stands, what it sees of the enemy, the
+/// order or directive it is acknowledging (by the tick that was sent), and, from
+/// a commander, the news his own blocks and commanders sent him.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Report {
-    pub entry: OwnEntry,
+    pub own: Vec<(UnitId, OwnEntry)>,
+    pub leaders: Vec<(LeaderId, LeaderEntry)>,
     pub sightings: Vec<Observation>,
     pub ack: Option<u32>,
 }
 
-/// One side's picture.
+/// What one general or commander believes.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Picture {
     /// Indexed by `ContactId`.
@@ -136,9 +154,11 @@ pub struct Picture {
     of_unit: BTreeMap<UnitId, ContactId>,
     /// The side's own blocks, as last reported or seen.
     pub own: BTreeMap<UnitId, OwnEntry>,
-    /// Orders sent and not yet acknowledged: the tick each went out, and the tick
-    /// by which an acknowledgement should be back.
-    pub(crate) unacked: BTreeMap<UnitId, (u32, u32)>,
+    /// The side's commanders, as last reported or seen.
+    pub leaders: BTreeMap<LeaderId, LeaderEntry>,
+    /// Orders and directives sent and not yet acknowledged, by addressee: the
+    /// tick each went out, and the tick by which an acknowledgement should be back.
+    pub(crate) unacked: BTreeMap<Post, (u32, u32)>,
 }
 
 impl Picture {
@@ -157,9 +177,27 @@ impl Picture {
         self.of_unit.get(&unit).copied()
     }
 
-    /// An order to `unit` is on its way or unanswered, and not yet overdue.
-    pub fn awaiting(&self, unit: UnitId, tick: u32) -> bool {
-        self.unacked.get(&unit).is_some_and(|&(_, by)| tick <= by)
+    /// An order or directive to `post` is on its way or unanswered, and not yet
+    /// overdue.
+    pub fn awaiting(&self, post: Post, tick: u32) -> bool {
+        self.unacked.get(&post).is_some_and(|&(_, by)| tick <= by)
+    }
+
+    /// A block's order as this picture's holder would put it: an attack on an
+    /// enemy he has no contact for reads as holding.
+    pub fn order_of(&self, e: &OwnEntry) -> Order {
+        match e.order {
+            Order::Attack { .. } => match e.target.and_then(|t| self.contact_of(t)) {
+                Some(target) => Order::Attack { target },
+                None => Order::Hold,
+            },
+            order => order,
+        }
+    }
+
+    /// The contact a block was firing at, if the holder has one for it.
+    pub fn firing_at(&self, e: &OwnEntry) -> Option<ContactId> {
+        e.firing.and_then(|t| self.contact_of(t))
     }
 }
 
@@ -168,11 +206,15 @@ impl World {
         &self.pictures[side.index()]
     }
 
-    /// Block `unit` as it stands now, as its general would have it.
+    /// Block `unit` as it stands now, as its superiors would have it.
     pub(crate) fn snapshot(&self, unit: UnitId) -> OwnEntry {
         let u = self.unit(unit);
-        let picture = self.picture(u.side);
+        let target = match u.order {
+            Order::Attack { target } => self.picture_of(u.order_by).unit_of(target),
+            _ => None,
+        };
         OwnEntry {
+            leader: u.leader,
             pos: u.pos,
             facing: u.facing,
             men: u.men,
@@ -181,9 +223,10 @@ impl World {
             cohesion: u.cohesion,
             formation: u.formation,
             order: u.order,
+            target,
+            firing: u.fire_target,
             ammo: u.ammo,
             in_melee: u.melee_with.is_some(),
-            firing_at: u.fire_target.and_then(|t| picture.contact_of(t)),
             times_routed: u.times_routed,
             gone: u.gone,
             seen: self.tick,
@@ -192,12 +235,34 @@ impl World {
         }
     }
 
-    /// The general learns how one of his blocks stood, unless he knows better.
-    pub(crate) fn learn_own(&mut self, unit: UnitId, entry: OwnEntry) {
-        let side = self.unit(unit).side;
-        let own = &mut self.pictures[side.index()].own;
+    /// The holder of a picture learns how one of his side's blocks stood, unless
+    /// he knows better.
+    pub(crate) fn learn_own(&mut self, holder: Post, unit: UnitId, entry: OwnEntry) {
+        let own = &mut self.picture_mut(holder).own;
         if own.get(&unit).is_none_or(|e| e.seen <= entry.seen) {
             own.insert(unit, entry);
+        }
+    }
+
+    /// Commander `leader` as he stands now.
+    pub(crate) fn leader_snapshot(&self, leader: LeaderId) -> LeaderEntry {
+        let l = self.leader(leader);
+        LeaderEntry {
+            pos: l.pos,
+            directive: l.directive,
+            waiting: l.waiting.len().min(255) as u8,
+            seen: self.tick,
+            arrived: self.tick,
+            by: None,
+        }
+    }
+
+    /// The holder of a picture learns where one of his side's commanders stood,
+    /// unless he knows better.
+    pub(crate) fn learn_leader(&mut self, holder: Post, leader: LeaderId, entry: LeaderEntry) {
+        let leaders = &mut self.picture_mut(holder).leaders;
+        if leaders.get(&leader).is_none_or(|e| e.seen <= entry.seen) {
+            leaders.insert(leader, entry);
         }
     }
 
@@ -220,12 +285,12 @@ impl World {
         }
     }
 
-    /// `side` learns of an enemy block from an observation, unless it has a newer
-    /// sighting of it.
-    pub(crate) fn observe(&mut self, side: SideId, o: &Observation) {
+    /// The holder of a picture learns of an enemy block from an observation,
+    /// unless he has a newer sighting of it.
+    pub(crate) fn observe(&mut self, holder: Post, o: &Observation) {
         let est = estimate(o.distance, o.sight, o.skill, &self.era.rules.intel);
         let u = o;
-        let id = match self.pictures[side.index()].contact_of(u.unit) {
+        let id = match self.picture_of(holder).contact_of(u.unit) {
             Some(id) => id,
             None => {
                 let rng = &mut self.intel_rng;
@@ -239,7 +304,7 @@ impl World {
                     .collect();
                 let misread = (!similar.is_empty() && rng.chance(Fx::HALF))
                     .then(|| similar[(rng.next_u32() as usize) % similar.len()]);
-                let picture = &mut self.pictures[side.index()];
+                let picture = self.picture_mut(holder);
                 let id = ContactId(picture.contacts.len() as u32);
                 picture.of_unit.insert(u.unit, id);
                 picture.contacts.push(Contact {
@@ -262,7 +327,7 @@ impl World {
                 id
             }
         };
-        let c = &mut self.pictures[side.index()].contacts[id.index()];
+        let c = &mut self.picture_mut(holder).contacts[id.index()];
         if c.seen > u.seen {
             return;
         }

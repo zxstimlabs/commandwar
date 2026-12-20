@@ -6,9 +6,10 @@ use warcomputer::cohesion::Cohesion;
 use warcomputer::modifiers::{Attack, Effects, Party, Situation, effects};
 use warcomputer::{Aspect, Losses, MoraleState, morale_cap};
 
-use crate::data::{Era, Formation, FormationId, LinkId, LoadError, Rect, Scenario, UnitType, UnitTypeId};
+use crate::data::{Era, Formation, FormationId, LinkId, LoadError, Rect, Scenario, SignalId, UnitType, UnitTypeId};
+use crate::directive::Directive;
 use crate::map::Map;
-use crate::picture::{ContactId, Picture, Report};
+use crate::picture::{ContactId, Observation, Picture, Report};
 
 /// Battle time per tick. The host decides how many ticks to run per real second.
 pub const TICK_SECS: Fx = Fx::ONE;
@@ -43,6 +44,27 @@ impl SideId {
     }
 }
 
+/// A commander, by his place in `World::leaders`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct LeaderId(pub u8);
+
+impl LeaderId {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// A place in a side's chain of command: the general, one of his commanders, or
+/// a block. Messages go from one post to another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Post {
+    General(SideId),
+    Leader(LeaderId),
+    Unit(UnitId),
+}
+
 /// What a unit is trying to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
@@ -57,19 +79,27 @@ pub enum Order {
     Attack { target: ContactId },
 }
 
-/// What a messenger carries between the general and a unit.
+/// What a messenger carries along the chain of command.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Message {
-    /// To the unit: replaces its order.
+    /// To a block: replaces its order. From anyone above it but its own
+    /// commander, it also takes the block under the sender.
     Order(Order),
-    /// To the unit: take up this formation, then carry on with the current order.
+    /// To a block: take up this formation, then carry on with the current order.
     Form(FormationId),
-    /// From the unit, to the general.
+    /// To a block: report to and take orders from this commander, or the general.
+    Attach(Option<LeaderId>),
+    /// To a commander.
+    Directive(Directive),
+    /// To a commander: a signal was given.
+    Signal(SignalId),
+    /// Up the chain, to the sender's superior.
     Report(Box<Report>),
 }
 
 impl Message {
-    pub fn to_general(&self) -> bool {
+    /// Goes up the chain rather than down it.
+    pub fn is_report(&self) -> bool {
         matches!(self, Message::Report(_))
     }
 }
@@ -130,6 +160,10 @@ pub struct Unit {
     pub(crate) sighted: Vec<(u32, Fx, Fx, Fx)>,
     /// The enemy blocks it saw when it last reported.
     pub(crate) reported: Vec<UnitId>,
+    /// The commander it reports to and takes orders from; `None` for the general.
+    pub leader: Option<LeaderId>,
+    /// Who gave its current order: an attack names a contact in his picture.
+    pub order_by: Post,
 }
 
 impl Unit {
@@ -166,19 +200,77 @@ pub struct Side {
     pub aggression: Option<Fx>,
 }
 
-/// A message on its way from the general to a unit, over one of the pack's links.
+/// A commander and his command: the blocks and lesser commands under him. (The
+/// glossary's command; `Command` in code names what a player sends.) He stands
+/// on the map, sees what is around him, steadies troops near him, and is played
+/// by WarBrain.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Leader {
+    pub id: LeaderId,
+    pub side: SideId,
+    /// The scenario's key for the command.
+    pub key: String,
+    /// What players read.
+    pub name: String,
+    /// The commander above him; `None` when he answers to the general.
+    pub superior: Option<LeaderId>,
+    pub pos: Vec2,
+    /// Where he is riding to.
+    pub riding_to: Option<Vec2>,
+    /// The directive he is carrying out.
+    pub directive: Option<Directive>,
+    /// Directives waiting for their triggers, with the tick each was sent.
+    pub waiting: Vec<(Directive, u32)>,
+    /// Signals he has heard, with the tick each was given.
+    pub heard: Vec<(SignalId, u32)>,
+    /// What he believes, from his own eyes and his blocks' reports.
+    pub picture: Picture,
+    /// The tick he last reported to his superior.
+    pub last_report: u32,
+    /// Something worth reporting has happened since.
+    pub report_due: bool,
+    /// The directive to acknowledge in his next report, by the tick it was sent.
+    pub ack_due: Option<u32>,
+    /// Like `Unit::sighted`: the enemy blocks he has his side's best view of.
+    pub(crate) sighted: Vec<(u32, Fx, Fx, Fx)>,
+    /// News to pass up with his next report: sightings his blocks sent him, by
+    /// enemy block.
+    pub(crate) passing_on: std::collections::BTreeMap<UnitId, Observation>,
+}
+
+/// A message on its way along the chain of command, over one of the pack's links.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Courier {
     pub id: u32,
     pub side: SideId,
-    pub unit: UnitId,
+    pub from: Post,
+    pub to: Post,
     pub message: Message,
-    pub from: Vec2,
+    /// Where it set out from.
+    pub start: Vec2,
     pub sent: u32,
     pub arrives: u32,
     pub link: LinkId,
     /// The enemy takes the messenger at this tick, and the message never arrives.
     pub captured_at: Option<u32>,
+}
+
+impl Courier {
+    /// The block it goes to or comes from, if any.
+    pub fn unit(&self) -> Option<UnitId> {
+        match (self.to, self.from) {
+            (Post::Unit(u), _) | (_, Post::Unit(u)) => Some(u),
+            _ => None,
+        }
+    }
+
+    /// The commander it goes to or comes from, if any.
+    pub fn leader(&self) -> Option<LeaderId> {
+        match (self.to, self.from) {
+            (Post::Leader(l), _) | (_, Post::Leader(l)) => Some(l),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +300,8 @@ pub struct World {
     pub sides: Vec<Side>,
     /// Indexed by `UnitId`. Units are never removed; see `Unit::gone`.
     pub units: Vec<Unit>,
+    /// Every side's commanders, indexed by `LeaderId`.
+    pub leaders: Vec<Leader>,
     pub couriers: Vec<Courier>,
     /// What each side believes, indexed by `SideId`.
     pub pictures: Vec<Picture>,
@@ -244,7 +338,31 @@ impl World {
         let def = scenario.def;
         let mut sides = Vec::new();
         let mut units = Vec::new();
+        let mut leaders: Vec<Leader> = Vec::new();
         for (s, sd) in def.sides.iter().enumerate() {
+            let first = leaders.len();
+            let leader_of =
+                |key: &str| sd.commands.iter().position(|c| c.key == key).map(|i| LeaderId((first + i) as u8));
+            for c in &sd.commands {
+                leaders.push(Leader {
+                    id: LeaderId(leaders.len() as u8),
+                    side: SideId(s as u8),
+                    key: c.key.clone(),
+                    name: c.name.clone(),
+                    superior: c.under.as_deref().and_then(leader_of),
+                    pos: c.pos,
+                    riding_to: None,
+                    directive: None,
+                    waiting: Vec::new(),
+                    heard: Vec::new(),
+                    picture: Picture::default(),
+                    last_report: 0,
+                    report_due: false,
+                    ack_due: None,
+                    sighted: Vec::new(),
+                    passing_on: Default::default(),
+                });
+            }
             let side = SideId(s as u8);
             sides.push(Side {
                 id: side,
@@ -289,6 +407,8 @@ impl World {
                     ack_due: None,
                     sighted: Vec::new(),
                     reported: Vec::new(),
+                    leader: ud.command.as_deref().and_then(leader_of),
+                    order_by: Post::General(side),
                 });
             }
         }
@@ -301,6 +421,7 @@ impl World {
             conditions: def.conditions,
             sides,
             units,
+            leaders,
             couriers: Vec::new(),
             pictures: vec![Picture::default(); def.sides.len()],
             phase: Phase::Deployment,
@@ -324,6 +445,72 @@ impl World {
 
     pub fn side(&self, id: SideId) -> &Side {
         &self.sides[id.index()]
+    }
+
+    pub fn leader(&self, id: LeaderId) -> &Leader {
+        &self.leaders[id.index()]
+    }
+
+    /// The side a post belongs to.
+    pub fn side_of(&self, post: Post) -> SideId {
+        match post {
+            Post::General(s) => s,
+            Post::Leader(l) => self.leader(l).side,
+            Post::Unit(u) => self.unit(u).side,
+        }
+    }
+
+    /// Where a post stands now.
+    pub fn pos_of(&self, post: Post) -> Vec2 {
+        match post {
+            Post::General(s) => self.side(s).general,
+            Post::Leader(l) => self.leader(l).pos,
+            Post::Unit(u) => self.unit(u).pos,
+        }
+    }
+
+    /// The post a block or commander answers to.
+    pub fn superior(&self, post: Post) -> Post {
+        let side = self.side_of(post);
+        let up = match post {
+            Post::General(_) => None,
+            Post::Leader(l) => self.leader(l).superior,
+            Post::Unit(u) => self.unit(u).leader,
+        };
+        up.map_or(Post::General(side), Post::Leader)
+    }
+
+    /// `above` is `post`'s superior, or its superior's, and so on up to the general.
+    pub fn commands(&self, above: Post, post: Post) -> bool {
+        if self.side_of(above) != self.side_of(post) {
+            return false;
+        }
+        let mut p = post;
+        while !matches!(p, Post::General(_)) {
+            p = self.superior(p);
+            if p == above {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The picture a general or commander holds.
+    pub fn picture_of(&self, post: Post) -> &Picture {
+        match post {
+            Post::Leader(l) => &self.leader(l).picture,
+            p => &self.pictures[self.side_of(p).index()],
+        }
+    }
+
+    pub(crate) fn picture_mut(&mut self, post: Post) -> &mut Picture {
+        match post {
+            Post::Leader(l) => &mut self.leaders[l.index()].picture,
+            p => {
+                let side = self.side_of(p);
+                &mut self.pictures[side.index()]
+            }
+        }
     }
 
     /// The highest morale `unit` can recover to: its type's morale, less a share for
@@ -430,22 +617,27 @@ impl World {
         self.map.height_at(p)
     }
 
-    /// Orders still on their way to `unit`.
-    pub fn pending_orders(&self, unit: UnitId) -> impl Iterator<Item = &Courier> {
-        self.couriers.iter().filter(move |c| c.unit == unit && !c.message.to_general())
+    /// Messages still on their way to a post.
+    pub fn pending_to(&self, post: Post) -> impl Iterator<Item = &Courier> {
+        self.couriers.iter().filter(move |c| c.to == post)
     }
 
-    /// Where a courier is now, on its way between `from` and the unit or the
-    /// general. A message over an instant link is already there, waiting out the
-    /// link's delay.
+    /// Orders still on their way to `unit`.
+    pub fn pending_orders(&self, unit: UnitId) -> impl Iterator<Item = &Courier> {
+        self.pending_to(Post::Unit(unit))
+    }
+
+    /// Where a courier is now, on its way from where it set out to where its
+    /// addressee is. A message over an instant link is already there, waiting out
+    /// the link's delay.
     pub fn courier_pos(&self, c: &Courier) -> Vec2 {
-        let to = if c.message.to_general() { self.side(c.side).general } else { self.unit(c.unit).pos };
+        let to = self.pos_of(c.to);
         if self.era.link(c.link).instant {
             return to;
         }
         let span = c.arrives.saturating_sub(c.sent).max(1);
         let t = Fx::from_int(i64::from(self.tick.saturating_sub(c.sent))) / i64::from(span);
-        c.from.lerp(to, t.clamp01())
+        c.start.lerp(to, t.clamp01())
     }
 
     /// Fingerprint of the whole battle state. Lockstep multiplayer peers compare
@@ -460,6 +652,19 @@ impl World {
         });
         for s in &self.sides {
             h.write_vec2(s.general);
+        }
+        // Written only when there are some, so battles without commanders keep
+        // their checksums.
+        for l in &self.leaders {
+            h.write_vec2(l.pos);
+            match &l.directive {
+                None => h.write_u64(0),
+                Some(d) => {
+                    h.write_u64(d.task as u64 + 1);
+                    h.write_vec2(d.at);
+                }
+            }
+            h.write_u64(l.waiting.len() as u64);
         }
         for u in &self.units {
             h.write_vec2(u.pos);
@@ -485,9 +690,16 @@ impl World {
                 h.write_fx(u.cohesion.disorder);
                 h.write_fx(u.cohesion.fatigue);
             }
+            if let Some(l) = u.leader {
+                h.write_u64(u64::from(l.0) | 1 << 32);
+            }
         }
         for c in &self.couriers {
-            h.write_u64(u64::from(c.unit.0));
+            match (c.unit(), c.leader()) {
+                (Some(u), None) => h.write_u64(u64::from(u.0)),
+                (Some(u), Some(l)) => h.write_u64(u64::from(u.0) | u64::from(l.0) << 32 | 1 << 48),
+                (None, l) => h.write_u64(l.map_or(0, |l| u64::from(l.0)) | 1 << 49),
+            }
             h.write_u64(u64::from(c.arrives));
             // Written only when they can differ, so battles with one link and no
             // captures keep their checksums.

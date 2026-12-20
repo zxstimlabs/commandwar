@@ -3,13 +3,15 @@
 //! One of the game's three engines, with WarComputer (the rules) and WarBrain (the
 //! commanders). It holds the whole true state of one battle and advances it one
 //! tick at a time: the map (ground cover, elevation, line of sight),
-//! the armies, orders carried by couriers, movement, spotting and the tick loop. It
+//! the armies and their chains of command, orders, directives and reports carried
+//! over links, movement, spotting and the tick loop. It
 //! asks WarComputer (`warcomputer`) for every rule, and exposes a `Perception` per
 //! side for WarBrain (`warbrain`) to read. It never depends on WarBrain.
 //!
 //! The contract with any host (web, desktop engine, CLI):
 //! - Load: `World::load(section, scenario, seed)`, from merged War Pack content.
-//! - Input: `World::apply(side, &Command)`, at any time.
+//! - Input: `World::apply(side, &Command)` from a general, at any time;
+//!   `World::apply_as(post, &Command)` from one of his commanders.
 //! - Advance: `World::step()` runs one tick (`TICK_SECS` of battle time) and returns
 //!   `Event`s.
 //! - Output: read `World` fields for drawing, `World::info()` once for static data,
@@ -19,6 +21,7 @@
 
 mod command;
 pub mod data;
+mod directive;
 mod event;
 mod info;
 pub mod map;
@@ -30,16 +33,19 @@ mod world;
 
 pub use command::{Command, CommandError};
 pub use data::{
-    Era, Formation, FormationId, Jammer, Link, LinkId, LoadError, Rect, Scenario, Terrain, TerrainId, UnitType,
-    UnitTypeId,
+    Era, EraDef, Formation, FormationId, Jammer, Link, LinkId, LoadError, Rect, Scenario, Signal, SignalId, Terrain,
+    TerrainId, UnitType, UnitTypeId,
 };
+pub use directive::{Directive, Limit, Task, Trigger};
 pub use event::{EndReason, Event};
-pub use info::{BattleInfo, FormationInfo, LinkInfo, MapInfo, SideInfo, TypeInfo, UnitInfo};
+pub use info::{BattleInfo, FormationInfo, LeaderInfo, LinkInfo, MapInfo, SideInfo, SignalInfo, TypeInfo, UnitInfo};
 pub use map::Map;
-pub use perception::{OwnUnit, Perception, SeenEnemy};
-pub use picture::{Contact, ContactId, Observation, OwnEntry, Picture, Report};
+pub use perception::{KnownLeader, OwnUnit, Perception, SeenEnemy};
+pub use picture::{Contact, ContactId, LeaderEntry, Observation, OwnEntry, Picture, Report};
 pub use warcomputer::{Losses, MoraleState};
-pub use world::{Courier, Gone, Message, Order, Phase, Side, SideId, TICK_SECS, Unit, UnitId, World};
+pub use world::{
+    Courier, Gone, Leader, LeaderId, Message, Order, Phase, Post, Side, SideId, TICK_SECS, Unit, UnitId, World,
+};
 
 // Make sure the exported TypeScript types include everything the front-end sends
 // and receives.

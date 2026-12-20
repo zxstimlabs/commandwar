@@ -15,8 +15,11 @@ use warcomputer::{
     split_pursuit,
 };
 
+use crate::directive::{Directive, Trigger};
 use crate::event::{EndReason, Event};
-use crate::world::{Gone, Message, Order, Phase, SPOT_EVERY, SideId, TARGET_HEIGHT, TICK_SECS, UnitId, World};
+use crate::world::{
+    Gone, LeaderId, Message, Order, Phase, Post, SPOT_EVERY, SideId, TARGET_HEIGHT, TICK_SECS, UnitId, World,
+};
 
 /// What a unit means to do this tick.
 #[derive(Clone, Copy, Debug)]
@@ -76,6 +79,7 @@ impl World {
         }
         self.tick += 1;
         self.deliver_couriers(&mut events);
+        self.fire_triggers(&mut events);
         self.move_generals();
         if self.tick.is_multiple_of(SPOT_EVERY) {
             self.update_spotting();
@@ -100,45 +104,117 @@ impl World {
         for c in arrived {
             if c.captured_at.is_some() {
                 // Taken on the road: nothing arrives, and no one says so.
-                events.push(Event::MessageCaptured { side: c.side, unit: c.unit });
+                events.push(Event::MessageCaptured { side: c.side, unit: c.unit(), leader: c.leader() });
                 continue;
             }
-            let order = match c.message {
-                Message::Report(report) => {
-                    self.receive_report(c.side, c.unit, *report, c.link, events);
-                    continue;
+            match (c.message, c.to) {
+                (Message::Report(report), to) => self.receive_report(to, c.from, *report, c.link, events),
+                (Message::Directive(d), Post::Leader(l)) => {
+                    self.take_directive(l, d, c.sent);
+                    events.push(Event::DirectiveReceived { side: c.side, leader: l });
                 }
-                order => order,
-            };
-            let target_gone = match order {
-                Message::Order(Order::Attack { target }) => {
-                    self.picture(c.side).unit_of(target).is_none_or(|t| !self.units[t.index()].active())
-                }
-                _ => false,
-            };
-            let form_secs = match order {
-                Message::Form(f) => self.era.formation(f).form_secs,
-                _ => Fx::ZERO,
-            };
-            let cohesion_rules = &self.era.rules.cohesion;
-            let u = &mut self.units[c.unit.index()];
-            match u {
-                u if u.fighting() && !target_gone => {
-                    match order {
-                        Message::Order(order) => u.order = order,
-                        Message::Form(f) if u.formation != Some(f) => {
-                            u.formation = Some(f);
-                            u.formed_at = tick + whole_secs(form_secs);
-                            u.cohesion.re_form(cohesion_rules);
-                        }
-                        _ => {}
-                    }
-                    u.ack_due = Some(c.sent);
-                    u.report_due = true;
-                    events.push(Event::OrderReceived { side: c.side, unit: c.unit });
-                }
-                _ => events.push(Event::OrderLost { side: c.side, unit: c.unit }),
+                (Message::Signal(signal), Post::Leader(l)) => self.leaders[l.index()].heard.push((signal, c.sent)),
+                (message, Post::Unit(unit)) => self.deliver_to_unit(&c.from, unit, message, c.sent, events),
+                _ => {}
             }
+        }
+    }
+
+    /// An order, formation change or new command reaches a block from `from`.
+    fn deliver_to_unit(&mut self, from: &Post, unit: UnitId, message: Message, sent: u32, events: &mut Vec<Event>) {
+        let from = *from;
+        let side = self.side_of(from);
+        let target_gone = match message {
+            Message::Order(Order::Attack { target }) => {
+                self.picture_of(from).unit_of(target).is_none_or(|t| !self.units[t.index()].active())
+            }
+            _ => false,
+        };
+        let form_secs = match message {
+            Message::Form(f) => self.era.formation(f).form_secs,
+            _ => Fx::ZERO,
+        };
+        // Only someone above the block in the chain is obeyed: a commander it has
+        // been taken from no longer is.
+        let obeys = self.unit(unit).fighting() && !target_gone && self.commands(from, Post::Unit(unit));
+        if !obeys {
+            events.push(Event::OrderLost { side, unit });
+            return;
+        }
+        let from_leader = match from {
+            Post::Leader(l) => Some(l),
+            _ => None,
+        };
+        let tick = self.tick;
+        let cohesion_rules = &self.era.rules.cohesion;
+        let u = &mut self.units[unit.index()];
+        match message {
+            Message::Order(order) => {
+                u.order = order;
+                u.order_by = from;
+                // An order from above its own commander takes it under the sender.
+                u.leader = from_leader;
+            }
+            Message::Form(f) if u.formation != Some(f) => {
+                u.formation = Some(f);
+                u.formed_at = tick + whole_secs(form_secs);
+                u.cohesion.re_form(cohesion_rules);
+            }
+            Message::Attach(to) => u.leader = to,
+            _ => {}
+        }
+        u.ack_due = Some(sent);
+        u.report_due = true;
+        events.push(Event::OrderReceived { side, unit });
+    }
+
+    /// Commander `l` receives a directive sent at tick `sent`.
+    pub(crate) fn take_directive(&mut self, l: LeaderId, d: Directive, sent: u32) {
+        let leader = &mut self.leaders[l.index()];
+        match d.trigger {
+            None => {
+                leader.directive = Some(d);
+                leader.waiting.clear();
+            }
+            Some(_) => leader.waiting.push((d, sent)),
+        }
+        leader.ack_due = Some(sent);
+        leader.report_due = true;
+    }
+
+    /// Commanders take up the waiting directives whose triggers have fired.
+    pub(crate) fn fire_triggers(&mut self, events: &mut Vec<Event>) {
+        for l in 0..self.leaders.len() {
+            let leader = &self.leaders[l];
+            let fired: Vec<usize> = (0..leader.waiting.len())
+                .filter(|&k| {
+                    let (d, sent) = &leader.waiting[k];
+                    match d.trigger {
+                        None => true,
+                        Some(Trigger::At { tick }) => self.tick >= tick,
+                        Some(Trigger::Signal { signal }) => {
+                            leader.heard.iter().any(|&(s, at)| s == signal && at >= *sent)
+                        }
+                        Some(Trigger::EnemyNear { at, radius }) => leader
+                            .picture
+                            .contacts
+                            .iter()
+                            .any(|c| !c.lost_at(self.tick, self) && c.pos.distance_sq(at) <= radius * radius),
+                    }
+                })
+                .collect();
+            if fired.is_empty() {
+                continue;
+            }
+            // The last of them to be listed is the one he carries out.
+            let leader = &mut self.leaders[l];
+            let latest = leader.waiting[fired[fired.len() - 1]].0;
+            for &k in fired.iter().rev() {
+                leader.waiting.remove(k);
+            }
+            leader.directive = Some(latest);
+            leader.report_due = true;
+            events.push(Event::DirectiveStarted { side: leader.side, leader: leader.id });
         }
     }
 
@@ -152,37 +228,74 @@ impl World {
                 }
             }
         }
+        for l in &mut self.leaders {
+            if let Some(to) = l.riding_to {
+                l.pos = l.pos.move_towards(to, speed * TICK_SECS);
+                if l.pos == to {
+                    l.riding_to = None;
+                }
+            }
+        }
     }
 
-    /// Recomputes which units each side can see, from every unit and general,
-    /// taking hills, woods, towns and concealment into account. Each general sees
-    /// live what he can see himself; what his blocks see goes into their next
-    /// report. Before the battle, the whole side's view is live.
+    /// Recomputes which units each side can see, from every unit, commander and
+    /// general, taking hills, woods, towns and concealment into account. Each
+    /// side's best view of an enemy block counts: the general or a commander sees
+    /// it live when the best view is his own; a block's goes into its next report.
+    /// Before the battle, the whole side's view is live for all of them.
     pub fn update_spotting(&mut self) {
         let mut spotted: Vec<u8> = self.units.iter().map(|u| u.side.bit()).collect();
         let era = self.era.clone();
         let command = &era.rules.command;
-        let general_skill = self.era.rules.intel.general_skill;
-        // (side, enemy block, distance, sight against it, skill, observing block) of
-        // each side's best view; no observing block when it is the general.
-        let mut sightings: Vec<(SideId, usize, Fx, Fx, Fx, Option<usize>)> = Vec::new();
+        let general_skill = era.rules.intel.general_skill;
+        let live = self.phase != Phase::Battle;
+        // (holder, enemy block, distance, sight against it, skill): what the
+        // general and the commanders see themselves.
+        let mut seen_by_holders: Vec<(Post, usize, Fx, Fx, Fx)> = Vec::new();
+        // (side, enemy block, distance, sight, skill, observing block): each side's
+        // best view from its blocks.
+        let mut seen_by_blocks: Vec<(SideId, usize, Fx, Fx, Fx, usize)> = Vec::new();
         for side in &self.sides {
-            let mut observers: Vec<(Vec2, Fx, Fx, Fx, Option<usize>)> =
-                vec![(side.general, command.general_eye, command.general_sight, general_skill, None)];
-            for (i, u) in self.units.iter().enumerate().filter(|(_, u)| u.side == side.id && u.active()) {
-                let t = self.era.unit_type(u.kind);
-                observers.push((u.pos, t.eye_height, t.sight, t.scouting, Some(i)));
-            }
+            let holders: Vec<(Post, Vec2)> = std::iter::once((Post::General(side.id), side.general))
+                .chain(self.leaders.iter().filter(|l| l.side == side.id).map(|l| (Post::Leader(l.id), l.pos)))
+                .collect();
+            let observers: Vec<(Vec2, Fx, Fx, Fx, usize)> = self
+                .units
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| u.side == side.id && u.active())
+                .map(|(i, u)| {
+                    let t = self.era.unit_type(u.kind);
+                    (u.pos, t.eye_height, t.sight, t.scouting, i)
+                })
+                .collect();
             for (j, target) in self.units.iter().enumerate() {
                 if target.side == side.id || !target.active() {
                     continue;
                 }
-                let in_contact = target.melee_with.is_some_and(|m| self.units[m.index()].side == side.id);
                 let conceal = self.era.terrain(self.map.terrain_at(target.pos)).conceal;
-                // (blur, distance, sight, skill, observer): hand to hand, every detail
-                // is plain, and the block fighting it reports it.
-                let fighting = target.melee_with.map(|m| m.index());
-                let mut best = in_contact.then_some((Fx::ZERO, Fx::ZERO, Fx::ONE, Fx::ONE, fighting));
+                let mut seen = false;
+                // The general and the commanders.
+                let range = command.general_sight * conceal;
+                let mut best_holder: Option<(Fx, Post, Fx)> = None;
+                for &(post, pos) in &holders {
+                    let d2 = pos.distance_sq(target.pos);
+                    if d2 > range * range
+                        || !self.map.line_of_sight(pos, command.general_eye, target.pos, TARGET_HEIGHT)
+                    {
+                        continue;
+                    }
+                    let distance = d2.sqrt();
+                    seen = true;
+                    let b = blur(distance, range, general_skill);
+                    if best_holder.is_none_or(|(seen, ..)| b < seen) {
+                        best_holder = Some((b, post, distance));
+                    }
+                }
+                // The blocks: the best view, checking line of sight only for a
+                // better one. Hand to hand, every detail is plain.
+                let fighting = target.melee_with.filter(|m| self.units[m.index()].side == side.id);
+                let mut best = fighting.map(|m| (Fx::ZERO, Fx::ZERO, Fx::ONE, Fx::ONE, m.index()));
                 for &(pos, eye, sight, skill, observer) in &observers {
                     let range = sight * conceal;
                     let d2 = pos.distance_sq(target.pos);
@@ -198,9 +311,29 @@ impl World {
                         best = Some((b, distance, range, skill, observer));
                     }
                 }
-                if let Some((_, distance, range, skill, observer)) = best {
+                // Only the side's best view counts: the block's, if it is better
+                // than any officer's own.
+                if let Some((b, distance, range, skill, observer)) = best
+                    && best_holder.is_none_or(|(h, ..)| b < h)
+                {
+                    seen = true;
+                    best_holder = None;
+                    if live {
+                        // Before the battle, everyone in the side's camp hears of it.
+                        for &(post, _) in &holders {
+                            seen_by_holders.push((post, j, distance, range, skill));
+                        }
+                    } else {
+                        seen_by_blocks.push((side.id, j, distance, range, skill, observer));
+                    }
+                }
+                if let Some((_, by, distance)) = best_holder {
+                    for &(post, _) in holders.iter().filter(|(p, _)| live || *p == by) {
+                        seen_by_holders.push((post, j, distance, range, general_skill));
+                    }
+                }
+                if seen {
                     spotted[j] |= side.id.bit();
-                    sightings.push((side.id, j, distance, range, skill, observer));
                 }
             }
         }
@@ -208,28 +341,52 @@ impl World {
             u.spotted_by = bits;
             u.sighted.clear();
         }
-        let live = self.phase != Phase::Battle;
-        for (side, j, distance, range, skill, observer) in sightings {
-            match observer {
-                Some(i) if !live => self.units[i].sighted.push((j as u32, distance, range, skill)),
-                _ => {
-                    let o = self.observation(j, distance, range, skill);
-                    self.observe(side, &o);
-                }
+        for l in &mut self.leaders {
+            l.sighted.clear();
+        }
+        for (_, j, distance, range, skill, observer) in seen_by_blocks {
+            self.units[observer].sighted.push((j as u32, distance, range, skill));
+        }
+        for (holder, j, distance, range, skill) in seen_by_holders {
+            let o = self.observation(j, distance, range, skill);
+            self.observe(holder, &o);
+            if let Post::Leader(l) = holder
+                && !live
+            {
+                self.leaders[l.index()].sighted.push((j as u32, distance, range, skill));
             }
         }
-        // The general's own blocks: all of them before the battle, and then those
-        // he can see himself.
-        for i in 0..self.units.len() {
-            let u = &self.units[i];
-            let general = self.side(u.side).general;
-            let sight = command.general_sight * self.era.terrain(self.map.terrain_at(u.pos)).conceal;
-            let seen = live
-                || (u.active()
-                    && general.distance_sq(u.pos) <= sight * sight
-                    && self.map.line_of_sight(general, command.general_eye, u.pos, TARGET_HEIGHT));
-            if seen {
-                self.learn_own(u.id, self.snapshot(u.id));
+        // The side's own blocks and commanders: all of them before the battle,
+        // and then those each holder can see himself.
+        let holders: Vec<Post> = (0..self.sides.len())
+            .map(|s| Post::General(SideId(s as u8)))
+            .chain(self.leaders.iter().map(|l| Post::Leader(l.id)))
+            .collect();
+        for holder in holders {
+            let side = self.side_of(holder);
+            let from = self.pos_of(holder);
+            let sees = |pos: Vec2, eye: Fx| {
+                let sight = command.general_sight * self.era.terrain(self.map.terrain_at(pos)).conceal;
+                live || (from.distance_sq(pos) <= sight * sight
+                    && self.map.line_of_sight(from, command.general_eye, pos, eye))
+            };
+            let units: Vec<UnitId> = self
+                .units
+                .iter()
+                .filter(|u| u.side == side && (live || u.active()) && sees(u.pos, TARGET_HEIGHT))
+                .map(|u| u.id)
+                .collect();
+            let leaders: Vec<LeaderId> = self
+                .leaders
+                .iter()
+                .filter(|l| l.side == side && (Post::Leader(l.id) == holder || sees(l.pos, command.general_eye)))
+                .map(|l| l.id)
+                .collect();
+            for u in units {
+                self.learn_own(holder, u, self.snapshot(u));
+            }
+            for l in leaders {
+                self.learn_leader(holder, l, self.leader_snapshot(l));
             }
         }
     }
@@ -238,7 +395,7 @@ impl World {
     fn attack_target(&self, i: usize) -> Option<usize> {
         let u = &self.units[i];
         let Order::Attack { target } = u.order else { return None };
-        let j = self.picture(u.side).unit_of(target)?.index();
+        let j = self.picture_of(u.order_by).unit_of(target)?.index();
         let e = &self.units[j];
         (e.active() && e.seen_by(u.side)).then_some(j)
     }
@@ -302,7 +459,7 @@ impl World {
             Order::Attack { target } => {
                 let Some(j) = self.attack_target(i) else {
                     // Out of sight: march to where it was last seen.
-                    return match self.picture(u.side).contact(target) {
+                    return match self.picture_of(u.order_by).contact(target) {
                         Some(c) if u.state.will_advance() && u.pos.distance(c.pos) > ARRIVED => {
                             self.plan_march(i, c.pos, t.speed * pace, None)
                         }
@@ -797,13 +954,16 @@ impl World {
             let enemy_near = self.enemy_near(i);
             let u = &self.units[i];
             let general = self.sides[u.side.index()].general;
+            let near = |p: Vec2| u.pos.distance_sq(p) <= rules.leader_radius * rules.leader_radius;
+            // The general, or one of his commanders.
+            let leader_near = near(general) || self.leaders.iter().any(|l| l.side == u.side && near(l.pos));
             let cap = self.morale_cap(u.id);
             let input = RecoveryInput {
                 seconds: TICK_SECS,
                 under_fire: u.last_hit.is_some_and(|h| Fx::from_int(i64::from(tick - h)) < rules.calm_after_secs),
                 enemy_near,
                 routing: u.state == MoraleState::Routing,
-                leader_near: u.pos.distance_sq(general) <= rules.leader_radius * rules.leader_radius,
+                leader_near,
                 cap,
             };
             let morale = recover(u.morale, &input, &rules);
@@ -851,12 +1011,15 @@ impl World {
             let u = &self.units[i];
             let melee_over = u.melee_with.is_some_and(|m| !self.units[m.index()].fighting());
             let target_gone = match u.order {
-                Order::Attack { target } => match self.picture(u.side).unit_of(target) {
+                Order::Attack { target } => match self.picture_of(u.order_by).unit_of(target) {
                     Some(unit) => {
                         let e = &self.units[unit.index()];
                         let tags = self.tags(u.id);
                         let searched = !e.seen_by(u.side)
-                            && self.picture(u.side).contact(target).is_some_and(|c| u.pos.distance(c.pos) <= ARRIVED);
+                            && self
+                                .picture_of(u.order_by)
+                                .contact(target)
+                                .is_some_and(|c| u.pos.distance(c.pos) <= ARRIVED);
                         // Formed infantry can't catch running men; it halts rather than chase.
                         !e.active()
                             || searched

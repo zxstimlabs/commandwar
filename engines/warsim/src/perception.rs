@@ -1,20 +1,23 @@
-//! What one side knows: its picture of its own army and of the enemy. WarBrain,
-//! the AI engine, works from this alone, so it plays under the same fog of war as
-//! a human.
+//! What a general or one of his commanders knows: his picture of his own army
+//! and of the enemy. WarBrain, the AI engine, works from this alone, so it plays
+//! under the same fog of war as a human.
 
 use cw_math::{Fx, Vec2};
 use warcomputer::MoraleState;
 use warcomputer::cohesion::Cohesion;
 
 use crate::data::{Era, FormationId, Rect, UnitTypeId};
+use crate::directive::Directive;
 use crate::map::Map;
 use crate::picture::ContactId;
-use crate::world::{Order, Phase, SideId, UnitId, World};
+use crate::world::{LeaderId, Order, Phase, Post, SideId, UnitId, World};
 
-/// One of the side's blocks, as its general last heard or saw.
+/// One of the side's blocks, as last heard or seen.
 #[derive(Clone, Debug)]
 pub struct OwnUnit {
     pub id: UnitId,
+    /// The command it was in; `None` for the general's own.
+    pub leader: Option<LeaderId>,
     pub kind: UnitTypeId,
     pub pos: Vec2,
     pub facing: Vec2,
@@ -26,7 +29,8 @@ pub struct OwnUnit {
     pub cohesion: Cohesion,
     pub order: Order,
     pub formation: Option<FormationId>,
-    /// An order to it has not yet been acknowledged, and is not yet overdue.
+    /// An order from this perception's holder has not yet been acknowledged, and
+    /// is not yet overdue.
     pub order_pending: bool,
     pub in_melee: bool,
     /// Missiles left per man; `None` when unlimited.
@@ -63,15 +67,39 @@ pub struct SeenEnemy {
     pub lost: bool,
 }
 
+/// One of the side's commanders, as last heard or seen.
+#[derive(Clone, Debug)]
+pub struct KnownLeader {
+    pub id: LeaderId,
+    pub name: String,
+    /// The commander above him; `None` when he answers to the general.
+    pub superior: Option<LeaderId>,
+    pub pos: Vec2,
+    /// The directive he was carrying out, and how many were waiting for triggers.
+    pub directive: Option<Directive>,
+    pub waiting: u8,
+    pub seen: u32,
+    /// A directive from this perception's holder is unacknowledged and not yet
+    /// overdue.
+    pub directive_pending: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Perception<'a> {
     pub side: SideId,
+    /// The commander this is for; `None` for the general.
+    pub me: Option<LeaderId>,
     pub tick: u32,
     pub phase: Phase,
     pub era: &'a Era,
     /// The terrain is common knowledge (the general has a map).
     pub map: &'a Map,
-    pub general: Vec2,
+    /// Where the holder stands: the general, or the commander.
+    pub at: Vec2,
+    /// A commander's directive; `None` for the general, or a commander without one.
+    pub directive: Option<Directive>,
+    /// The side's commanders, the holder among them.
+    pub leaders: Vec<KnownLeader>,
     pub own_zone: Rect,
     /// The scenario's hint for how eagerly to attack, 0..1.
     pub aggression: Option<Fx>,
@@ -86,15 +114,27 @@ pub struct Perception<'a> {
 }
 
 impl World {
+    /// What `side`'s general knows.
     pub fn perceive(&self, side: SideId) -> Perception<'_> {
+        self.perceive_as(Post::General(side))
+    }
+
+    /// What a general or commander knows.
+    pub fn perceive_as(&self, post: Post) -> Perception<'_> {
+        let side = self.side_of(post);
         let s = self.side(side);
-        let picture = self.picture(side);
+        let picture = self.picture_of(post);
+        let me = match post {
+            Post::Leader(l) => Some(l),
+            _ => None,
+        };
         let own = picture
             .own
             .iter()
             .filter(|(_, e)| e.gone.is_none())
             .map(|(&id, e)| OwnUnit {
                 id,
+                leader: e.leader,
                 kind: self.unit(id).kind,
                 pos: e.pos,
                 facing: e.facing,
@@ -104,16 +144,29 @@ impl World {
                 morale: e.morale,
                 state: e.state,
                 cohesion: e.cohesion,
-                order: e.order,
+                order: picture.order_of(e),
                 formation: e.formation,
-                order_pending: picture.awaiting(id, self.tick),
+                order_pending: picture.awaiting(Post::Unit(id), self.tick),
                 in_melee: e.in_melee,
                 ammo: e.ammo,
                 seen: e.seen,
             })
             .collect();
-        let enemies = self
-            .picture(side)
+        let leaders = picture
+            .leaders
+            .iter()
+            .map(|(&id, e)| KnownLeader {
+                id,
+                name: self.leader(id).name.clone(),
+                superior: self.leader(id).superior,
+                pos: e.pos,
+                directive: e.directive,
+                waiting: e.waiting,
+                seen: e.seen,
+                directive_pending: picture.awaiting(Post::Leader(id), self.tick),
+            })
+            .collect();
+        let enemies = picture
             .contacts
             .iter()
             .filter(|c| self.unit(c.unit).active())
@@ -137,11 +190,14 @@ impl World {
             .collect();
         Perception {
             side,
+            me,
             tick: self.tick,
             phase: self.phase,
             era: &self.era,
             map: &self.map,
-            general: s.general,
+            at: self.pos_of(post),
+            directive: me.and_then(|l| self.leader(l).directive),
+            leaders,
             own_zone: s.deploy_zone,
             aggression: s.aggression,
             enemy_zones: self.sides.iter().filter(|o| o.id != side).map(|o| o.deploy_zone).collect(),

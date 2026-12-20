@@ -55,7 +55,7 @@ fn the_first_link_that_reaches_is_used() {
 fn jammed_radio_leaves_no_way_through() {
     let mut w = battle();
     let hussars = unit_named(&w, "1st Hussars");
-    assert_eq!(order(&mut w, "1st Hussars"), Event::OrderNotSent { side: SideId(0), unit: hussars });
+    assert_eq!(order(&mut w, "1st Hussars"), Event::OrderNotSent { side: SideId(0), unit: hussars, by: None });
     assert!(w.pending_orders(hussars).next().is_none());
 }
 
@@ -68,7 +68,7 @@ fn runners_can_be_taken() {
     for _ in 0..400 {
         events.extend(w.step());
     }
-    assert!(events.contains(&Event::MessageCaptured { side: SideId(0), unit: rifles }));
+    assert!(events.contains(&Event::MessageCaptured { side: SideId(0), unit: Some(rifles), leader: None }));
     assert!(!events.iter().any(|e| matches!(e, Event::OrderReceived { unit, .. } if *unit == rifles)));
     assert_eq!(w.unit(rifles).order, Order::Hold);
 }

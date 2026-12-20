@@ -5,7 +5,7 @@ mod common;
 
 use common::unit_named;
 use cw_math::{Fx, Vec2};
-use warsim::{Command, Event, Order, SideId, World};
+use warsim::{Command, Event, Order, Post, SideId, World};
 
 const BLUE: SideId = SideId(0);
 const RED: SideId = SideId(1);
@@ -51,7 +51,7 @@ fn own_blocks_are_known_as_last_reported() {
     let to = Vec2::from_int(1100, 1900);
     let events = w.apply(BLUE, &Command::Order { unit: first, order: Order::Move { to } }).unwrap();
     assert!(matches!(events[..], [Event::OrderSent { .. }]));
-    assert!(w.picture(BLUE).awaiting(first, w.tick));
+    assert!(w.picture(BLUE).awaiting(Post::Unit(first), w.tick));
 
     let mut acked = false;
     let mut moved_unknown = false;
@@ -61,11 +61,11 @@ fn own_blocks_are_known_as_last_reported() {
         if w.unit(first).pos.distance(entry.pos) > Fx::from_int(30) {
             moved_unknown = true;
         }
-        if events.contains(&Event::OrderAcknowledged { side: BLUE, unit: first }) {
+        if events.contains(&Event::OrderAcknowledged { side: BLUE, unit: first, by: None }) {
             acked = true;
-            assert_eq!(entry.order, Order::Move { to }, "the report carries the order it is under");
+            assert_eq!(w.picture(BLUE).order_of(entry), Order::Move { to }, "the report carries the order it is under");
             assert!(entry.by.is_some(), "by messenger, not seen");
-            assert!(!w.picture(BLUE).awaiting(first, w.tick));
+            assert!(!w.picture(BLUE).awaiting(Post::Unit(first), w.tick));
         }
     }
     assert!(acked, "the acknowledgement came back");

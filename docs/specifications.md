@@ -42,7 +42,7 @@ in which it gets there.
 | Term | Meaning |
 | --- | --- |
 | **Block** | The smallest body of troops WarSim simulates: a company, a cohort, a regiment, whatever the War Pack chooses. Called `Unit` in today's code. |
-| **Command** | A group of blocks under one commander: a wing, a corps, a reserve. Commands can nest. |
+| **Command** | A group of blocks under one commander: a wing, a corps, a reserve. Commands can nest. In code a commander and his command are a `Leader`, since `Command` names what a player sends. |
 | **Commander** | Leads a command. On the player's side, every commander except the player is played by WarBrain. |
 | **General** | The commander-in-chief of a side: the player, or WarBrain for an AI side. |
 | **Order** | An instruction to a block: hold, move, attack, change formation. |
@@ -278,7 +278,9 @@ The general may order any block directly. Nothing forbids it, but it costs:
   block.
 - The general decides on older reports than the commander on the spot has.
 - The block leaves its commander's control until the general hands it back, so
-  the commander doesn't override the order. Section 12 covers how it returns.
+  the commander doesn't override the order: it answers to the general, and its
+  commander's orders no longer reach it. The general hands it back explicitly
+  (`Attach`), and can put it under another commander the same way.
 
 ### 7.3 Links
 
@@ -608,8 +610,8 @@ Every step keeps the build and tests green, and lands in its own commits.
 
 - **Blocks during play:** can players merge or split blocks, or only regroup them
   into commands?
-- **Handing a block back:** how does a block under direct orders return to its
-  commander? An explicit hand-back, the next directive to that command, or both?
+- **Handing a block back:** today the general hands a block back explicitly.
+  Should the next directive to its old command return it too?
 - **When a general or commander falls:** what happens when one is hit or
   captured? Delays while a successor takes over, a morale shock, or rules set by
   the War Pack?

@@ -41,6 +41,7 @@ Each content file is a RON struct whose fields are **sections**:
 | `formations` | WarSim | Formations by key: width, depth, speed, density, all-round, time to form, tags |
 | `modifiers` | WarComputer | Era rules as data: conditions, and what they multiply |
 | `links` | WarComputer | How orders travel: messengers, flags, wires, radio |
+| `signals` | WarSim | Calls every commander within reach hears at once: trumpets, flares, a radio net |
 | `scenarios` | WarSim | Battles by id: map, sides, armies |
 | `art` | Front-ends only | How the battle is presented, such as `menu_map: "papyrus"` |
 
@@ -88,6 +89,35 @@ from reports. Blocks report every `rules.command.report_every` seconds, and soon
 (but not within `report_gap` of the last) when they have news: orders received,
 a change of heart, a new enemy in sight. Reports travel over the block's links
 like orders, and can be captured or jammed the same ways.
+
+Scenarios can split a side into `commands`, each led by a commander who stands
+on the map, sees for himself, steadies troops near him and is played by WarBrain.
+Commands nest with `under`; each block names its `command`, and blocks in none
+answer to the general. News climbs the chain: blocks report to their commander,
+who passes it on with his own reports. The general gives a commander a directive
+(hold, advance, attack, screen, hold back, wait in reserve, withdraw), which can
+wait for a trigger: a time, a signal, or an enemy coming near a place. Commanders
+and the general talk over `rules.command.links`. An order the general sends a
+block in a command takes it under him until he hands it back.
+
+```ron
+commands: [
+    (key: "left", name: "Left wing", pos: (x: 1300, y: 2550)),
+    (key: "left_guns", name: "Left guns", under: "left", pos: (x: 1900, y: 2450)),
+],
+units: [
+    (name: "1st Line", type: "line_infantry", command: "left", pos: (x: 1100, y: 2350), facing: (x: 0, y: -1)),
+],
+```
+
+`signals` name calls a general can give over one of the `links`: every commander
+below him within its reach hears it, and directives can wait for one.
+
+```ron
+signals: {
+    "advance": (name: "Beat the advance", link: "drums"),
+}
+```
 
 `rules.cohesion` turns on disorder (from marching, running, re-forming and
 formations such as a column), fatigue (from marching, running and fighting;

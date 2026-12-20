@@ -131,7 +131,7 @@ impl GeneralAi {
             if u.state == MoraleState::Wavering {
                 let near_enemy = known.iter().any(|(_, e)| e.pos.distance(u.pos) < Fx::from_int(350));
                 if near_enemy && !matches!(u.order, Order::Move { .. }) {
-                    let back = u.pos + (view.general - u.pos).normalize_or_zero() * Fx::from_int(300);
+                    let back = u.pos + (view.at - u.pos).normalize_or_zero() * Fx::from_int(300);
                     cmds.push(order(u.id, Order::Move { to: back }));
                 }
                 continue;
@@ -139,10 +139,10 @@ impl GeneralAi {
 
             // Skirmishers with nothing left to throw fall back behind the line.
             if t.engage_range > Fx::ZERO && me.out_of_ammo && t.melee < Fx::ONE {
-                let from_general = u.pos.distance(view.general);
+                let from_general = u.pos.distance(view.at);
                 if !matches!(u.order, Order::Move { .. }) && from_general > Fx::from_int(250) {
                     let step = Fx::from_int(400).min(from_general - Fx::from_int(150));
-                    let back = u.pos + (view.general - u.pos).normalize_or_zero() * step;
+                    let back = u.pos + (view.at - u.pos).normalize_or_zero() * step;
                     cmds.push(order(u.id, Order::Move { to: view.map.bounds().clamp(back) }));
                 }
                 continue;
@@ -196,7 +196,7 @@ impl GeneralAi {
 
         // Ride to stay close behind the army: shorter courier rides, steadier troops.
         if let Some(spot) = general_spot(view)
-            && spot.distance(view.general) > Fx::from_int(250)
+            && spot.distance(view.at) > Fx::from_int(250)
         {
             cmds.push(Command::MoveGeneral { to: spot });
         }
