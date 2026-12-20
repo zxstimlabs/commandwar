@@ -198,12 +198,12 @@ mod tests {
     #[test]
     fn pinned_battles() {
         let pinned: [(&str, u64, u64); 6] = [
-            (RIDGE, 5, 0x1da0_b4f6_8be2_c2ae),
-            (RIDGE, 11, 0x7d8c_3618_fd5c_35ab),
-            (RIDGE, 21, 0x8ad1_935c_4f46_8fb4),
-            (BROOK, 5, 0xd267_3f25_4121_a7cd),
-            (BROOK, 11, 0x1043_d4eb_2e0b_f073),
-            (BROOK, 21, 0xb5a0_087a_5f2a_44ea),
+            (RIDGE, 5, 0xe59a_b2b1_2839_613a),
+            (RIDGE, 11, 0xb4cd_6de8_1152_58fe),
+            (RIDGE, 21, 0x8730_c2c3_6cd6_0d39),
+            (BROOK, 5, 0x2bcb_ba13_f9f8_fb0c),
+            (BROOK, 11, 0x8df4_6e43_eaf8_5b9e),
+            (BROOK, 21, 0x845c_a3d5_b800_9f87),
         ];
         for (scenario, seed, checksum) in pinned {
             let game = ai_battle_in(scenario, seed);

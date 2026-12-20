@@ -239,10 +239,10 @@ impl World {
     }
 
     /// Recomputes which units each side can see, from every unit, commander and
-    /// general, taking hills, woods, towns and concealment into account. Each
-    /// side's best view of an enemy block counts: the general or a commander sees
-    /// it live when the best view is his own; a block's goes into its next report.
-    /// Before the battle, the whole side's view is live for all of them.
+    /// general, taking hills, woods, towns and concealment into account. The
+    /// general and each commander see live what they can see themselves; what
+    /// blocks see goes into their next report. Before the battle, the whole
+    /// side's view is live for all of them.
     pub fn update_spotting(&mut self) {
         let mut spotted: Vec<u8> = self.units.iter().map(|u| u.side.bit()).collect();
         let era = self.era.clone();
@@ -287,9 +287,13 @@ impl World {
                     }
                     let distance = d2.sqrt();
                     seen = true;
-                    let b = blur(distance, range, general_skill);
-                    if best_holder.is_none_or(|(seen, ..)| b < seen) {
-                        best_holder = Some((b, post, distance));
+                    if live {
+                        let b = blur(distance, range, general_skill);
+                        if best_holder.is_none_or(|(seen, ..)| b < seen) {
+                            best_holder = Some((b, post, distance));
+                        }
+                    } else {
+                        seen_by_holders.push((post, j, distance, range, general_skill));
                     }
                 }
                 // The blocks: the best view, checking line of sight only for a
@@ -311,24 +315,22 @@ impl World {
                         best = Some((b, distance, range, skill, observer));
                     }
                 }
-                // Only the side's best view counts: the block's, if it is better
-                // than any officer's own.
-                if let Some((b, distance, range, skill, observer)) = best
-                    && best_holder.is_none_or(|(h, ..)| b < h)
-                {
+                if let Some((b, distance, range, skill, observer)) = best {
                     seen = true;
-                    best_holder = None;
                     if live {
                         // Before the battle, everyone in the side's camp hears of it.
-                        for &(post, _) in &holders {
-                            seen_by_holders.push((post, j, distance, range, skill));
+                        if best_holder.is_none_or(|(h, ..)| b < h) {
+                            for &(post, _) in &holders {
+                                seen_by_holders.push((post, j, distance, range, skill));
+                            }
+                            best_holder = None;
                         }
                     } else {
                         seen_by_blocks.push((side.id, j, distance, range, skill, observer));
                     }
                 }
-                if let Some((_, by, distance)) = best_holder {
-                    for &(post, _) in holders.iter().filter(|(p, _)| live || *p == by) {
+                if let Some((_, _, distance)) = best_holder {
+                    for &(post, _) in &holders {
                         seen_by_holders.push((post, j, distance, range, general_skill));
                     }
                 }
