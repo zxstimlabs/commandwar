@@ -211,6 +211,8 @@ export class Controller {
         terrain: terrainName(this.info.map, x, y),
         elevation: t.get(i, "elev"),
         formation: this.info.formations[t.get(i, "form")]?.name ?? null,
+        disorder: t.get(i, "disorder"),
+        fatigue: t.get(i, "fatigue"),
         routed: t.get(i, "routed"),
         weapon: u.weapon,
         ammo: own && u.ammo !== null && t.get(i, "ammo") >= 0 ? { left: t.get(i, "ammo") * u.ammo, full: u.ammo } : null,

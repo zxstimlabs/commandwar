@@ -22,6 +22,9 @@ export interface SelectionDetail {
   elevation: number;
   /** How it stands, when its type has formations. */
   formation: string | null;
+  /** 0..1 each; own units only, else −1. */
+  disorder: number;
+  fatigue: number;
   routed: number;
   /** Missile weapon, if any, and how many each man has left of how many. */
   weapon: string | null;
@@ -147,6 +150,11 @@ export class Hud {
             : `<p class="dim">${esc(u.weapon)}: ${Math.round(left)} of ${full} each</p>`,
         );
       }
+      const worn = [
+        u.disorder >= 0.15 ? `${u.disorder >= 0.5 ? "badly " : ""}disordered` : "",
+        u.fatigue >= 0.25 ? (u.fatigue >= 0.6 ? "exhausted" : "tired") : "",
+      ].filter(Boolean);
+      if (worn.length) lines.push(`<p class="warn">${esc(worn.join(" and ").replace(/^./, (c) => c.toUpperCase()))}.</p>`);
       if (u.routed > 0) lines.push(`<p class="dim">Has broken ${u.routed}× before: brittle.</p>`);
     } else {
       const est = Math.round(u.men / 50) * 50;

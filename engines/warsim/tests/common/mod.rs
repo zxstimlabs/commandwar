@@ -1,0 +1,28 @@
+//! Loading battles for tests: the War Packs in `packs/`, plus any test packs.
+
+use warsim::{UnitId, World};
+
+/// Scenario `scenario` as pack `pack` sees it, with `extra` files laid beside
+/// `packs/` (`("drill/pack.ron", "...")`).
+pub fn load(pack: &str, scenario: &str, extra: &[(&str, &str)], seed: u64) -> World {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+    let mut files = cw_pack::read_dir(&root).unwrap();
+    for (path, text) in extra {
+        files.insert((*path).into(), (*text).into());
+    }
+    let library = cw_pack::Library::new(&files).unwrap();
+    let content = library.resolve(pack).unwrap();
+    World::load(|s| content.section_ron(s), scenario, seed).expect("packs load")
+}
+
+pub fn unit_named(w: &World, name: &str) -> UnitId {
+    w.units.iter().find(|u| u.name == name).unwrap().id
+}
+
+/// A test pack's manifest: `id` building on The Ridge, with one file, `<id>.ron`.
+pub fn ridge_pack(id: &str) -> String {
+    format!(
+        r#"(id: "{id}", name: "{id}", version: "0.1.0", authors: ["tests"], license: "CC-BY-SA-4.0",
+            depends: ["the_ridge"], files: ["{id}.ron"])"#
+    )
+}

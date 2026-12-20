@@ -67,6 +67,7 @@ pub struct Rules {
     pub combat: CombatRules,
     pub elevation: ElevationRules,
     pub morale: MoraleRules,
+    pub cohesion: CohesionRules,
     pub movement: MovementRules,
     pub command: CommandRules,
     pub outcome: OutcomeRules,
@@ -225,6 +226,37 @@ impl Default for MoraleRules {
             rout_cap_loss: Fx::ratio(15, 100),
         }
     }
+}
+
+/// Disorder, fatigue and surprise. Every number defaults to zero: a pack that
+/// leaves them out fights without them.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CohesionRules {
+    /// Disorder (0..1) a unit takes on while it marches or runs, and when it takes
+    /// up a new formation.
+    pub marching_disorder: Fx,
+    pub forming_disorder: Fx,
+    /// Disorder it sheds per minute once it stops.
+    pub reorder_per_min: Fx,
+    /// At full disorder: the share of its fire and of its melee weight it loses,
+    /// and how much more morale shock it takes (0.5 is half as much again).
+    pub disorder_fire: Fx,
+    pub disorder_melee: Fx,
+    pub disorder_shock: Fx,
+    /// Fatigue (0..1) gained per minute marching, running (charging or fleeing)
+    /// and fighting hand to hand.
+    pub march_fatigue_per_min: Fx,
+    pub run_fatigue_per_min: Fx,
+    pub fight_fatigue_per_min: Fx,
+    /// Fatigue shed per minute standing out of the fight.
+    pub rest_per_min: Fx,
+    /// At full fatigue: the share of its speed and of its fighting power it loses.
+    pub fatigue_speed: Fx,
+    pub fatigue_fight: Fx,
+    /// Morale shock (for troops of average discipline) when an enemy they hadn't
+    /// seen falls on them while they weren't already under fire.
+    pub surprise_shock: Fx,
 }
 
 /// How fast units move over the ground.

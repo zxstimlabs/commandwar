@@ -9,6 +9,7 @@ import { FOG_SCALE, FogCanvas, Heights, TERRAIN_MPP, paintTerrain } from "./terr
 export const UNIT_FIELDS = [
   "x", "y", "fx", "fy", "men", "morale", "state", "gone", "side", "visible",
   "order", "ox", "oy", "target", "eta", "fire", "melee", "elev", "routed", "ammo", "form",
+  "disorder", "fatigue",
 ] as const;
 export const COURIER_FIELDS = ["x", "y", "unit", "order", "ox", "oy", "eta"] as const;
 export type UnitField = (typeof UNIT_FIELDS)[number];

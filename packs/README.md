@@ -42,6 +42,11 @@ Each content file is a RON struct whose fields are **sections**:
 | `scenarios` | WarSim | Battles by id: map, sides, armies |
 | `art` | Front-ends only | How the battle is presented, such as `menu_map: "papyrus"` |
 
+`rules.cohesion` turns on disorder (from marching, running, re-forming and
+formations such as a column), fatigue (from marching, running and fighting;
+scenarios can start troops tired) and surprise (a blow from an enemy a block's
+side hadn't seen). All are off unless a pack sets them.
+
 Every field of `rules` has a default, listed in
 [engines/warcomputer/src/rules.rs](../engines/warcomputer/src/rules.rs), so a pack
 lists only what its era changes. Battles can be fought with no `rules` section.

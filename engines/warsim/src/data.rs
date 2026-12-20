@@ -74,6 +74,10 @@ pub struct FormationDef {
     /// Multiplies how packed it is as a target.
     #[serde(default = "one")]
     pub density: Fx,
+    /// The least disorder a block has in it, 0..1: a column is never in battle
+    /// order.
+    #[serde(default)]
+    pub disorder: Fx,
     /// Faces every way (a square, a hedgehog): it has no flank or rear, and fires
     /// to every side.
     #[serde(default)]
@@ -282,6 +286,9 @@ impl Era {
             return err("formations: at most 255");
         }
         for (key, f) in &formations {
+            if f.disorder < Fx::ZERO || f.disorder > Fx::ONE {
+                return err(format!("formation {key}: disorder must be in 0..1"));
+            }
             let positive = [f.frontage, f.depth, f.density].iter().all(|v| *v > Fx::ZERO);
             if !positive || f.speed < Fx::ZERO || f.form_secs < Fx::ZERO {
                 return err(format!(
@@ -409,6 +416,9 @@ pub struct UnitDef {
     pub pos: Vec2,
     /// Direction the unit faces; need not be normalized. (0, -1) is north.
     pub facing: Vec2,
+    /// How tired it starts, 0..1: an army that force-marched arrives tired.
+    #[serde(default)]
+    pub fatigue: Fx,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -473,6 +483,9 @@ impl Scenario {
                 }
                 if u.facing == Vec2::ZERO {
                     return err(format!("{} / {}: facing must not be zero", side.name, u.name));
+                }
+                if u.fatigue < Fx::ZERO || u.fatigue > Fx::ONE {
+                    return err(format!("{} / {}: fatigue must be in 0..1", side.name, u.name));
                 }
             }
         }

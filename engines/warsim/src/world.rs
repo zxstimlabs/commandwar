@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use cw_math::{Checksum, Fx, Rng, Vec2};
 use serde::{Deserialize, Serialize};
+use warcomputer::cohesion::Cohesion;
 use warcomputer::{Aspect, Losses, MoraleState, morale_cap};
 
 use crate::data::{Era, Formation, FormationId, LoadError, Rect, Scenario, UnitType, UnitTypeId};
@@ -85,6 +86,8 @@ pub struct Unit {
     pub start_men: u32,
     pub morale: Fx,
     pub state: MoraleState,
+    /// Disorder and fatigue.
+    pub cohesion: Cohesion,
     /// How often this unit has broken. Each rout lowers the morale it can recover to.
     pub times_routed: u8,
     pub gone: Option<Gone>,
@@ -235,6 +238,7 @@ impl World {
                     start_men: t.men,
                     morale: t.morale,
                     state: MoraleState::Steady,
+                    cohesion: Cohesion { disorder: Fx::ZERO, fatigue: ud.fatigue },
                     times_routed: 0,
                     gone: None,
                     order: Order::Hold,
@@ -382,6 +386,10 @@ impl World {
             // checksums they had before formations existed.
             if let Some(f) = u.formation {
                 h.write_u64(u64::from(f.0) | u64::from(u.formed_at) << 8);
+            }
+            if u.cohesion != Cohesion::default() {
+                h.write_fx(u.cohesion.disorder);
+                h.write_fx(u.cohesion.fatigue);
             }
         }
         for c in &self.couriers {

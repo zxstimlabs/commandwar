@@ -11,6 +11,7 @@
 //!   `morale_cap`): how losses, flank and rear attacks, support, high ground,
 //!   discipline and leadership move a unit between Steady, Shaken, Wavering and
 //!   Routing.
+//! - **Cohesion** (`cohesion`): disorder, fatigue and surprise.
 //! - **Movement** (`movement`): slopes, and how fast routing men run.
 //! - **Command** (`command`): how long a messenger takes.
 //! - **Outcome** (`outcome`): when a unit or an army is finished, and who wins.
@@ -26,6 +27,7 @@
 //! Every number it uses lives in [`Rules`], a War Pack's `rules` section. Each one
 //! has a default, so a pack lists only what its era changes.
 
+pub mod cohesion;
 pub mod command;
 mod morale;
 pub mod movement;
@@ -43,5 +45,6 @@ pub use resolve::{
     resolve_melee, resolve_pursuit, split_hits, split_pursuit,
 };
 pub use rules::{
-    CombatRules, CommandRules, ElevationRules, MoraleRules, MovementRules, OutcomeRules, Rules, WeaponProfile,
+    CohesionRules, CombatRules, CommandRules, ElevationRules, MoraleRules, MovementRules, OutcomeRules, Rules,
+    WeaponProfile,
 };

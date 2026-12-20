@@ -1,16 +1,14 @@
 //! Formations, from a small test pack laid over The Ridge.
 
+mod common;
+
+use common::unit_named;
 use cw_math::{Fx, Vec2};
 use warcomputer::Aspect;
-use warsim::{Command, CommandError, Event, Order, Phase, SideId, UnitId, World};
+use warsim::{Command, CommandError, Event, Order, Phase, SideId, World};
 
 const BLUE: SideId = SideId(0);
 const RED: SideId = SideId(1);
-
-const DRILL_MANIFEST: &str = r#"(
-    id: "drill", name: "Drill", version: "0.1.0", authors: ["tests"], license: "CC-BY-SA-4.0",
-    depends: ["the_ridge"], files: ["drill.ron"],
-)"#;
 
 const DRILL: &str = r#"(
     formations: {
@@ -25,17 +23,12 @@ const DRILL: &str = r#"(
 )"#;
 
 fn world() -> World {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
-    let mut files = cw_pack::read_dir(&root).unwrap();
-    files.insert("drill/pack.ron".into(), DRILL_MANIFEST.into());
-    files.insert("drill/drill.ron".into(), DRILL.into());
-    let library = cw_pack::Library::new(&files).unwrap();
-    let content = library.resolve("drill").unwrap();
-    World::load(|s| content.section_ron(s), "the_ridge", 3).expect("packs load")
-}
-
-fn unit_named(w: &World, name: &str) -> UnitId {
-    w.units.iter().find(|u| u.name == name).unwrap().id
+    common::load(
+        "drill",
+        "the_ridge",
+        &[("drill/pack.ron", &common::ridge_pack("drill")), ("drill/drill.ron", DRILL)],
+        3,
+    )
 }
 
 fn formation(w: &World, key: &str) -> warsim::FormationId {

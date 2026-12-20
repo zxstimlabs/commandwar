@@ -4,6 +4,7 @@
 //! own generator.
 
 use cw_math::{Fx, Vec2};
+use warcomputer::cohesion::{Activity, surprise_shock};
 use warcomputer::movement::{climb_factor, gives_up_pursuit, rout_speed};
 use warcomputer::outcome::{army_holds, points_winner, shattered};
 use warcomputer::{
@@ -26,11 +27,17 @@ struct Intent {
     busy: bool,
     /// Running away: turns instantly and ignores facing.
     fleeing: bool,
+    /// Charging home or fleeing, rather than marching: it tires faster.
+    running: bool,
 }
 
 impl Intent {
     fn stay(pos: Vec2, face: Option<Vec2>) -> Intent {
-        Intent { dest: pos, face, busy: false, fleeing: false }
+        Intent { dest: pos, face, busy: false, fleeing: false, running: false }
+    }
+
+    fn busy(pos: Vec2, face: Option<Vec2>) -> Intent {
+        Intent { busy: true, ..Intent::stay(pos, face) }
     }
 }
 
@@ -45,6 +52,8 @@ struct Hit {
     attacker_elevation: Fx,
     /// Extra morale damage not tied to casualties (a charge striking home).
     direct_shock: Fx,
+    /// The target's side hadn't seen the attacker.
+    unseen: bool,
 }
 
 /// cos(45°): a unit must face within 45° of its march direction before it steps off.
@@ -75,6 +84,7 @@ impl World {
         self.resolve_contact(&mut hits, &mut events);
         self.apply_moves(&intents, &mut events);
         self.apply_hits(&hits);
+        self.update_cohesion(&intents);
         self.update_morale(&mut events);
         self.check_end(&mut events);
         events
@@ -91,6 +101,7 @@ impl World {
                 Message::Form(f) => self.era.formation(f).form_secs,
                 Message::Order(_) => Fx::ZERO,
             };
+            let cohesion_rules = &self.era.rules.cohesion;
             let u = &mut self.units[c.unit.index()];
             match u {
                 u if u.fighting() && !target_gone => {
@@ -99,6 +110,7 @@ impl World {
                         Message::Form(f) if u.formation != Some(f) => {
                             u.formation = Some(f);
                             u.formed_at = tick + whole_secs(form_secs);
+                            u.cohesion.re_form(cohesion_rules);
                         }
                         Message::Form(_) => {}
                     }
@@ -196,9 +208,10 @@ impl World {
         }
         if self.tick < u.formed_at {
             // Taking up a new formation: it stands, and can't shoot.
-            return Intent { dest: u.pos, face: None, busy: true, fleeing: false };
+            return Intent::busy(u.pos, None);
         }
-        let pace = self.formation_of(u.id).map_or(Fx::ONE, |f| f.speed);
+        let pace =
+            self.formation_of(u.id).map_or(Fx::ONE, |f| f.speed) * u.cohesion.speed_factor(&self.era.rules.cohesion);
         match u.order {
             Order::Hold => Intent::stay(u.pos, self.auto_face(i)),
             Order::Move { to } => {
@@ -222,12 +235,13 @@ impl World {
                 if dist <= stand_off {
                     return Intent::stay(u.pos, Some(to_target));
                 }
+                let charging = t.charge_speed.is_some() && engage.is_zero() && dist <= t.charge_distance();
                 let speed = match t.charge_speed {
-                    Some(c) if engage.is_zero() && dist <= t.charge_distance() => c,
+                    Some(c) if charging => c,
                     _ => t.speed,
                 } * pace;
                 let dest = tgt.pos - to_target.normalize_or_zero() * (stand_off - Fx::from_int(5));
-                self.plan_march(i, dest, speed, Some(target.index()))
+                Intent { running: charging, ..self.plan_march(i, dest, speed, Some(target.index())) }
             }
         }
     }
@@ -275,7 +289,7 @@ impl World {
         }
         if u.facing.dot(dir) < MARCH_ALIGNED {
             // Wheel before stepping off.
-            return Intent { dest: u.pos, face: Some(dir), busy: true, fleeing: false };
+            return Intent::busy(u.pos, Some(dir));
         }
         // Straight on if the way is clear, else edge around whoever is in the way.
         let dist = u.pos.distance(to);
@@ -283,7 +297,7 @@ impl World {
             let goal = if heading == dir { to } else { u.pos + heading * dist };
             let dest = self.step_towards(u.pos, goal, speed);
             if !self.blocked(i, dest, target) {
-                return Intent { dest, face: Some(dir), busy: true, fleeing: false };
+                return Intent { dest, ..Intent::busy(u.pos, Some(dir)) };
             }
         }
         Intent::stay(u.pos, None)
@@ -335,12 +349,13 @@ impl World {
             dir = (dir + (u.pos - self.units[j].pos).normalize_or_zero()).normalize_or_zero();
         }
         if dir == Vec2::ZERO || (home.distance(u.pos) < Fx::from_int(50) && !self.enemy_near(i)) {
-            return Intent { dest: u.pos, face: None, busy: true, fleeing: true };
+            return Intent { fleeing: true, ..Intent::busy(u.pos, None) };
         }
-        let speed = rout_speed(t.speed, t.charge_speed, &self.era.rules.movement);
+        let speed = rout_speed(t.speed, t.charge_speed, &self.era.rules.movement)
+            * u.cohesion.speed_factor(&self.era.rules.cohesion);
         let ground = self.era.terrain(self.map.terrain_at(u.pos)).move_mult;
         let dest = u.pos + dir * (speed * ground * TICK_SECS);
-        Intent { dest, face: Some(dir), busy: true, fleeing: true }
+        Intent { dest, fleeing: true, running: true, ..Intent::busy(u.pos, Some(dir)) }
     }
 
     fn enemy_near(&self, i: usize) -> bool {
@@ -388,7 +403,7 @@ impl World {
                 men: u.men,
                 range: u.pos.distance(e.pos),
                 seconds: TICK_SECS,
-                effectiveness: u.state.effectiveness(&rules.morale),
+                effectiveness: u.state.effectiveness(&rules.morale) * u.cohesion.fire_factor(&rules.cohesion),
                 height_diff: self.map.height_at(u.pos) - self.map.height_at(e.pos),
                 target_cover: self.era.terrain(self.map.terrain_at(e.pos)).cover,
                 target_armor: self.era.unit_type(e.kind).armor,
@@ -407,6 +422,7 @@ impl World {
                     aspect: self.struck_on(e.id, u.pos),
                     attacker_elevation: self.map.height_at(u.pos),
                     direct_shock: Fx::ZERO,
+                    unseen: !u.seen_by(e.side),
                 });
             }
         }
@@ -458,6 +474,7 @@ impl World {
                         aspect: Aspect::Rear,
                         attacker_elevation: self.map.height_at(u.pos),
                         direct_shock: Fx::ZERO,
+                        unseen: false,
                     });
                 }
                 continue;
@@ -468,7 +485,7 @@ impl World {
                 let shock = charge_shock(
                     &ChargeInput {
                         impact: t.charge_impact,
-                        effectiveness: u.state.effectiveness(&rules.morale),
+                        effectiveness: u.state.effectiveness(&rules.morale) * u.cohesion.melee_factor(&rules.cohesion),
                         height_diff,
                         struck_on: aspect,
                         defender_discipline: self.era.unit_type(e.kind).discipline,
@@ -483,6 +500,7 @@ impl World {
                     aspect,
                     attacker_elevation: self.map.height_at(u.pos),
                     direct_shock: shock,
+                    unseen: !u.seen_by(e.side),
                 });
                 events.push(Event::Charge { side: u.side, unit: u.id, target });
             }
@@ -524,7 +542,7 @@ impl World {
                 Combatant {
                     men: u.men,
                     melee: self.era.unit_type(u.kind).melee,
-                    effectiveness: u.state.effectiveness(&rules.morale),
+                    effectiveness: u.state.effectiveness(&rules.morale) * u.cohesion.melee_factor(&rules.cohesion),
                     elevation: self.map.height_at(u.pos),
                     struck_on: self.struck_on(u.id, o.pos),
                     cover: self.era.terrain(self.map.terrain_at(u.pos)).cover,
@@ -543,6 +561,7 @@ impl World {
                         aspect: struck.struck_on,
                         attacker_elevation: attacker.elevation,
                         direct_shock: Fx::ZERO,
+                        unseen: false,
                     });
                 }
             }
@@ -618,12 +637,43 @@ impl World {
                 },
                 &rules,
             ) + direct_shock(h.direct_shock, supported, &rules.morale);
+            let calm =
+                u.last_hit.is_none_or(|t| Fx::from_int(i64::from(self.tick - t)) >= rules.morale.calm_after_secs);
+            let surprise =
+                if h.unseen && calm { surprise_shock(discipline, &rules.cohesion, &rules.morale) } else { Fx::ZERO };
+            let shock = u.cohesion.shock(shock + surprise, &rules.cohesion);
             let tick = self.tick;
             let u = &mut self.units[h.target];
             u.men -= losses.total();
             u.losses.add(losses);
             u.morale = (u.morale - shock).max(Fx::ZERO);
             u.last_hit = Some(tick);
+        }
+    }
+
+    /// Disorder and fatigue after this tick's marching, running, fighting or rest.
+    fn update_cohesion(&mut self, intents: &[Intent]) {
+        let rules = &self.era.rules;
+        let tick = self.tick;
+        for (u, it) in self.units.iter_mut().zip(intents) {
+            if !u.active() {
+                continue;
+            }
+            let under_fire =
+                u.last_hit.is_some_and(|h| Fx::from_int(i64::from(tick - h)) < rules.morale.calm_after_secs);
+            let activity = if u.melee_with.is_some() {
+                Activity::Fighting
+            } else if u.moving && it.running {
+                Activity::Running
+            } else if u.moving {
+                Activity::Marching
+            } else if under_fire || u.fire_target.is_some() || it.busy {
+                Activity::Standing
+            } else {
+                Activity::Resting
+            };
+            let floor = u.formation.map_or(Fx::ZERO, |f| self.era.formation(f).disorder);
+            u.cohesion.update(activity, floor, TICK_SECS, &rules.cohesion);
         }
     }
 

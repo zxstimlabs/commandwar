@@ -13,7 +13,7 @@ use wasm_bindgen::prelude::*;
 
 const UNIT_FIELDS: &[&str] = &[
     "x", "y", "fx", "fy", "men", "morale", "state", "gone", "side", "visible", "order", "ox", "oy", "target", "eta",
-    "fire", "melee", "elev", "routed", "ammo", "form",
+    "fire", "melee", "elev", "routed", "ammo", "form", "disorder", "fatigue",
 ];
 const COURIER_FIELDS: &[&str] = &["x", "y", "unit", "order", "ox", "oy", "eta"];
 
@@ -178,6 +178,8 @@ impl Battle {
                     Some(f) if visible => f32::from(f.0),
                     _ => -1.0,
                 },
+                if own || ended { u.cohesion.disorder.to_f32() } else { -1.0 },
+                if own || ended { u.cohesion.fatigue.to_f32() } else { -1.0 },
             ]);
         }
         out

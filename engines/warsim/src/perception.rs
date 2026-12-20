@@ -4,6 +4,7 @@
 
 use cw_math::{Fx, Vec2};
 use warcomputer::MoraleState;
+use warcomputer::cohesion::Cohesion;
 
 use crate::data::{Era, FormationId, Rect, UnitTypeId};
 use crate::map::Map;
@@ -20,6 +21,7 @@ pub struct OwnUnit {
     pub start_men: u32,
     pub morale: Fx,
     pub state: MoraleState,
+    pub cohesion: Cohesion,
     pub order: Order,
     pub formation: Option<FormationId>,
     /// A courier is riding to this unit with a new order.
@@ -80,6 +82,7 @@ impl World {
                 start_men: u.start_men,
                 morale: u.morale,
                 state: u.state,
+                cohesion: u.cohesion,
                 order: u.order,
                 formation: u.formation,
                 order_pending: self.pending_orders(u.id).next().is_some(),
