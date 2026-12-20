@@ -3,20 +3,21 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "packageManager": "bun@1.4.5",
   "scripts": {
     "wasm": "wasm-pack build ../crates/wasm --target web --out-dir ../../web/src/wasm-pkg --out-name cw_wasm --no-pack",
     "wasm:dev": "wasm-pack build ../crates/wasm --target web --out-dir ../../web/src/wasm-pkg --out-name cw_wasm --no-pack --profiling",
     "types": "cd .. && cargo test -q -p cw-sim --features ts --lib export_typescript",
-    "dev": "npm run wasm && vite",
-    "build": "npm run wasm && tsc --noEmit && vite build",
+    "dev": "bun run wasm && vite",
+    "build": "bun run wasm && tsc --noEmit && vite build",
     "preview": "vite preview",
     "check": "tsc --noEmit"
   },
   "dependencies": {
-    "pixi.js": "^8.24.0"
+    "pixi.js": "^8.23.0"
   },
   "devDependencies": {
-    "typescript": "^7.1.2",
+    "typescript": "^7.0.2",
     "vite": "^8.4.4"
   }
 }
