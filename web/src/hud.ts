@@ -30,6 +30,8 @@ export interface SelectionDetail {
   weapon: string | null;
   ammo: { left: number; full: number } | null;
   armor: number;
+  /** For your blocks: how fresh the news is. */
+  news: string | null;
   /** For an enemy contact: what your side believes, and how old it is. */
   intel: {
     low: number;
@@ -169,6 +171,7 @@ export class Hud {
       ].filter(Boolean);
       if (worn.length) lines.push(`<p class="warn">${esc(worn.join(" and ").replace(/^./, (c) => c.toUpperCase()))}.</p>`);
       if (u.routed > 0) lines.push(`<p class="dim">Has broken ${u.routed}× before: brittle.</p>`);
+      if (u.news) lines.push(`<p class="dim">${esc(u.news)}</p>`);
     } else if (u.intel) {
       const i = u.intel;
       const round = (n: number) => (Math.round(n / 50) * 50).toLocaleString();

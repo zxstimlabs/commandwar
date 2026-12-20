@@ -36,6 +36,11 @@ pub enum Event {
         side: SideId,
         unit: UnitId,
     },
+    /// The unit's report that the order arrived has reached the general.
+    OrderAcknowledged {
+        side: SideId,
+        unit: UnitId,
+    },
     /// The courier found the unit routing or gone.
     OrderLost {
         side: SideId,

@@ -8,7 +8,7 @@ use warcomputer::{Aspect, Losses, MoraleState, morale_cap};
 
 use crate::data::{Era, Formation, FormationId, LinkId, LoadError, Rect, Scenario, UnitType, UnitTypeId};
 use crate::map::Map;
-use crate::picture::{ContactId, Picture};
+use crate::picture::{ContactId, Picture, Report};
 
 /// Battle time per tick. The host decides how many ticks to run per real second.
 pub const TICK_SECS: Fx = Fx::ONE;
@@ -57,13 +57,21 @@ pub enum Order {
     Attack { target: ContactId },
 }
 
-/// What a messenger carries to a unit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What a messenger carries between the general and a unit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Message {
-    /// Replaces the unit's order.
+    /// To the unit: replaces its order.
     Order(Order),
-    /// Take up this formation, then carry on with the current order.
+    /// To the unit: take up this formation, then carry on with the current order.
     Form(FormationId),
+    /// From the unit, to the general.
+    Report(Box<Report>),
+}
+
+impl Message {
+    pub fn to_general(&self) -> bool {
+        matches!(self, Message::Report(_))
+    }
 }
 
 /// Why a unit left the battle.
@@ -111,6 +119,17 @@ pub struct Unit {
     pub spotted_by: u8,
     /// Missiles left per man; `None` when the supply is effectively unlimited.
     pub ammo: Option<Fx>,
+    /// The tick it last sent its general a report.
+    pub last_report: u32,
+    /// Something worth reporting has happened since.
+    pub report_due: bool,
+    /// The order to acknowledge in its next report, by the tick it was sent.
+    pub ack_due: Option<u32>,
+    /// The enemy blocks it has its side's best view of, refreshed with spotting:
+    /// (block index, distance, how far it could see that block, its skill).
+    pub(crate) sighted: Vec<(u32, Fx, Fx, Fx)>,
+    /// The enemy blocks it saw when it last reported.
+    pub(crate) reported: Vec<UnitId>,
 }
 
 impl Unit {
@@ -265,6 +284,11 @@ impl World {
                     formed_at: 0,
                     spotted_by: side.bit(),
                     ammo: t.weapon.and_then(|w| era.weapon(w).ammo),
+                    last_report: 0,
+                    report_due: false,
+                    ack_due: None,
+                    sighted: Vec::new(),
+                    reported: Vec::new(),
                 });
             }
         }
@@ -406,20 +430,22 @@ impl World {
         self.map.height_at(p)
     }
 
-    /// Couriers still on their way to `unit`.
+    /// Orders still on their way to `unit`.
     pub fn pending_orders(&self, unit: UnitId) -> impl Iterator<Item = &Courier> {
-        self.couriers.iter().filter(move |c| c.unit == unit)
+        self.couriers.iter().filter(move |c| c.unit == unit && !c.message.to_general())
     }
 
-    /// Where a courier is now, between the general and its unit. A message over
-    /// an instant link is already at its unit, waiting out the link's delay.
+    /// Where a courier is now, on its way between `from` and the unit or the
+    /// general. A message over an instant link is already there, waiting out the
+    /// link's delay.
     pub fn courier_pos(&self, c: &Courier) -> Vec2 {
+        let to = if c.message.to_general() { self.side(c.side).general } else { self.unit(c.unit).pos };
         if self.era.link(c.link).instant {
-            return self.unit(c.unit).pos;
+            return to;
         }
         let span = c.arrives.saturating_sub(c.sent).max(1);
         let t = Fx::from_int(i64::from(self.tick.saturating_sub(c.sent))) / i64::from(span);
-        c.from.lerp(self.unit(c.unit).pos, t.clamp01())
+        c.from.lerp(to, t.clamp01())
     }
 
     /// Fingerprint of the whole battle state. Lockstep multiplayer peers compare

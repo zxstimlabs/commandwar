@@ -10,7 +10,7 @@ import { FOG_SCALE, FogCanvas, Heights, TERRAIN_MPP, paintTerrain } from "./terr
 export const UNIT_FIELDS = [
   "x", "y", "fx", "fy", "men", "morale", "state", "gone",
   "order", "ox", "oy", "target", "eta", "fire", "melee", "elev", "routed", "ammo", "form",
-  "disorder", "fatigue",
+  "disorder", "fatigue", "age", "by",
 ] as const;
 export const CONTACT_FIELDS = [
   "id", "side", "x", "y", "fx", "fy", "err", "type", "conf", "lo", "hi", "state", "form", "age", "sight", "lost", "fire",
@@ -404,8 +404,10 @@ export class BattleView {
       );
       sp.body.position.set(p.x, p.y);
       sp.body.rotation = Math.atan2(fy, fx) + Math.PI / 2;
-      if (state === ROUTING) sp.body.alpha = 0.55 + 0.45 * Math.abs(Math.sin(performance.now() / 180));
-      else sp.body.alpha = 1;
+      // As last reported: the older the news, the fainter the block.
+      const stale = curr.get(i, "by") >= 0 ? Math.max(0.45, 1 - curr.get(i, "age") / 600) : 1;
+      if (state === ROUTING) sp.body.alpha = stale * (0.55 + 0.45 * Math.abs(Math.sin(performance.now() / 180)));
+      else sp.body.alpha = stale;
       sp.label.position.set(p.x, p.y + this.info.units[i].depth / 2 + 4 * px);
       sp.label.scale.set(px);
     }

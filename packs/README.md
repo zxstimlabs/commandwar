@@ -82,6 +82,13 @@ light cavalry judge well, line infantry badly) and `rules.intel` sets how far
 observers misjudge, how fast an unconfirmed sighting's uncertainty grows and when
 it becomes a lost contact.
 
+Your own army is in the fog too. The general sees for himself what is within his
+`rules.command.general_sight`; everything else, his own blocks included, he knows
+from reports. Blocks report every `rules.command.report_every` seconds, and sooner
+(but not within `report_gap` of the last) when they have news: orders received,
+a change of heart, a new enemy in sight. Reports travel over the block's links
+like orders, and can be captured or jammed the same ways.
+
 `rules.cohesion` turns on disorder (from marching, running, re-forming and
 formations such as a column), fatigue (from marching, running and fighting;
 scenarios can start troops tired) and surprise (a blow from an enemy a block's

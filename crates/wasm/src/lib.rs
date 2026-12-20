@@ -14,7 +14,7 @@ use wasm_bindgen::prelude::*;
 
 const UNIT_FIELDS: &[&str] = &[
     "x", "y", "fx", "fy", "men", "morale", "state", "gone", "order", "ox", "oy", "target", "eta", "fire", "melee",
-    "elev", "routed", "ammo", "form", "disorder", "fatigue",
+    "elev", "routed", "ammo", "form", "disorder", "fatigue", "age", "by",
 ];
 const CONTACT_FIELDS: &[&str] = &[
     "id", "side", "x", "y", "fx", "fy", "err", "type", "conf", "lo", "hi", "state", "form", "age", "sight", "lost",
@@ -132,31 +132,34 @@ impl Battle {
     }
 
     /// One row of `unitFields()` per block of the viewer's, in `BattleInfo::units`
-    /// order. Targets are the viewer's contact ids.
+    /// order: as its general last heard or saw. `age` is how old that is in
+    /// seconds; `by` the link its report came by, or −1 when the general saw it.
+    /// Targets are the viewer's contact ids.
     pub fn units(&self) -> Vec<f32> {
         let w = &self.game.world;
         let picture = w.picture(self.viewer);
-        let contact = |unit: Option<UnitId>| unit.and_then(|u| picture.contact_of(u)).map_or(-1.0, |c| c.0 as f32);
+        let contact = |c: Option<warsim::ContactId>| c.map_or(-1.0, |c| c.0 as f32);
         let mut out = Vec::new();
         for u in w.units.iter().filter(|u| u.side == self.viewer) {
-            let (order, ox, oy, target) = match u.order {
-                Order::Hold => (0.0, u.pos.x.to_f32(), u.pos.y.to_f32(), -1.0),
+            let Some(e) = picture.own.get(&u.id) else { continue };
+            let (order, ox, oy, target) = match e.order {
+                Order::Hold => (0.0, e.pos.x.to_f32(), e.pos.y.to_f32(), -1.0),
                 Order::Move { to } => (1.0, to.x.to_f32(), to.y.to_f32(), -1.0),
                 Order::Attack { target } => {
-                    let t = picture.contact(target).map_or(u.pos, |c| c.pos);
+                    let t = picture.contact(target).map_or(e.pos, |c| c.pos);
                     (2.0, t.x.to_f32(), t.y.to_f32(), target.0 as f32)
                 }
             };
             let eta = w.pending_orders(u.id).map(|c| c.arrives.saturating_sub(w.tick)).min().map_or(-1.0, |e| e as f32);
             out.extend_from_slice(&[
-                u.pos.x.to_f32(),
-                u.pos.y.to_f32(),
-                u.facing.x.to_f32(),
-                u.facing.y.to_f32(),
-                u.men as f32,
-                u.morale.to_f32(),
-                state_code(u.state),
-                match u.gone {
+                e.pos.x.to_f32(),
+                e.pos.y.to_f32(),
+                e.facing.x.to_f32(),
+                e.facing.y.to_f32(),
+                e.men as f32,
+                e.morale.to_f32(),
+                state_code(e.state),
+                match e.gone {
                     None => 0.0,
                     Some(Gone::Shattered) => 1.0,
                     Some(Gone::Fled) => 2.0,
@@ -166,19 +169,21 @@ impl Battle {
                 oy,
                 target,
                 eta,
-                contact(u.fire_target),
-                contact(u.melee_with),
-                w.elevation(u.pos).to_f32(),
-                f32::from(u.times_routed),
+                contact(e.firing_at),
+                if e.in_melee { 0.0 } else { -1.0 },
+                w.elevation(e.pos).to_f32(),
+                f32::from(e.times_routed),
                 // Share of missiles left, for blocks with a limited supply.
-                match (u.ammo, w.era.unit_type(u.kind).weapon.and_then(|k| w.era.weapon(k).ammo)) {
+                match (e.ammo, w.era.unit_type(u.kind).weapon.and_then(|k| w.era.weapon(k).ammo)) {
                     (Some(left), Some(full)) => (left / full).to_f32(),
                     _ => -1.0,
                 },
                 // Its formation, as an index into `BattleInfo::formations`.
-                u.formation.map_or(-1.0, |f| f32::from(f.0)),
-                u.cohesion.disorder.to_f32(),
-                u.cohesion.fatigue.to_f32(),
+                e.formation.map_or(-1.0, |f| f32::from(f.0)),
+                e.cohesion.disorder.to_f32(),
+                e.cohesion.fatigue.to_f32(),
+                w.tick.saturating_sub(e.seen) as f32,
+                e.by.map_or(-1.0, |l| f32::from(l.0)),
             ]);
         }
         out
@@ -223,17 +228,18 @@ impl Battle {
         out
     }
 
-    /// The viewer's couriers still riding: one row of `courierFields()` each.
-    /// `unit` is an index into `BattleInfo::units`.
+    /// The viewer's orders still on their way: one row of `courierFields()` each.
+    /// `unit` is an index into `BattleInfo::units`. A messenger is drawn where it
+    /// should be by now; whether it is is anyone's guess.
     pub fn couriers(&self) -> Vec<f32> {
         let w = &self.game.world;
         let own: Vec<UnitId> = w.units.iter().filter(|u| u.side == self.viewer).map(|u| u.id).collect();
         let picture = w.picture(self.viewer);
         let mut out = Vec::new();
-        for c in w.couriers.iter().filter(|c| c.side == self.viewer) {
+        for c in w.couriers.iter().filter(|c| c.side == self.viewer && !c.message.to_general()) {
             let p = w.courier_pos(c);
             let (order, o) = match c.message {
-                Message::Order(Order::Hold) | Message::Form(_) => (0.0, w.unit(c.unit).pos),
+                Message::Order(Order::Hold) | Message::Form(_) | Message::Report(_) => (0.0, w.unit(c.unit).pos),
                 Message::Order(Order::Move { to }) => (1.0, to),
                 Message::Order(Order::Attack { target }) => {
                     (2.0, picture.contact(target).map_or(w.unit(c.unit).pos, |t| t.pos))
@@ -252,24 +258,25 @@ impl Battle {
         out
     }
 
-    /// Keeps the events the viewer's side would know of.
+    /// Keeps the events the viewer's general would know of as they happen. What
+    /// happens to his own blocks reaches him by report, through the picture.
     fn known(&self, events: Vec<Event>) -> Vec<Event> {
         let w = &self.game.world;
         let own = |u: &UnitId| w.unit(*u).side == self.viewer;
         events
             .into_iter()
             .filter(|e| match e {
-                Event::SideReady { .. } | Event::BattleStarted | Event::BattleEnded { .. } | Event::UnitLost { .. } => {
-                    true
-                }
+                Event::SideReady { .. } | Event::BattleStarted | Event::BattleEnded { .. } => true,
                 Event::OrderSent { side, .. }
                 | Event::OrderNotSent { side, .. }
-                | Event::OrderReceived { side, .. }
-                | Event::OrderLost { side, .. } => *side == self.viewer,
-                // The general learns of a lost messenger only by hearing nothing back.
-                Event::MessageCaptured { .. } => false,
-                Event::Charge { unit, target, .. } => own(unit) || own(target),
-                Event::MoraleChanged { unit, .. } => own(unit),
+                | Event::OrderAcknowledged { side, .. } => *side == self.viewer,
+                // Everyone sees an army melt away.
+                Event::UnitLost { unit, .. } => !own(unit),
+                Event::OrderReceived { .. }
+                | Event::OrderLost { .. }
+                | Event::MessageCaptured { .. }
+                | Event::Charge { .. }
+                | Event::MoraleChanged { .. } => false,
             })
             .collect()
     }

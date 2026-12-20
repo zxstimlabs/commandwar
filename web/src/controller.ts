@@ -111,6 +111,7 @@ export class Controller {
     this.prevContacts = this.contacts;
     this.contacts = new ContactTable(f.contacts, this.view.contactIdx, this.view.contactStride);
     this.noticeContacts();
+    this.noticeReports();
     this.frameAt = performance.now();
     const ci = this.view.courierIdx;
     const cs = this.view.courierStride;
@@ -145,10 +146,6 @@ export class Controller {
     return k === undefined ? "an enemy block" : this.info.units[k].name;
   }
 
-  private isOwn(id: number) {
-    return this.slotOf.has(id);
-  }
-
   /** Logs what can be seen happening to enemy contacts in sight. */
   private noticeContacts() {
     const was = this.prevContacts;
@@ -159,6 +156,26 @@ export class Controller {
       const [from, to] = [was.get(id, "state"), now.get(id, "state")];
       if (to === ROUTING && from !== ROUTING) this.hud.log(this.tick, `${who} breaks and runs!`, "good");
       else if (from === ROUTING && to !== ROUTING) this.hud.log(this.tick, `${who} rallies.`, "warn");
+    }
+  }
+
+  /** Logs the news in reports from your blocks, and what you see yourself. */
+  private noticeReports() {
+    const was = this.prev;
+    const now = this.curr;
+    if (was === now || this.deploying) return;
+    for (let i = 0; i < this.info.units.length; i++) {
+      const who = this.info.units[i].name;
+      const gone = now.get(i, "gone");
+      if (gone > 0 && was.get(i, "gone") === 0) {
+        this.hud.log(this.tick, gone === 2 ? `${who} has fled the field.` : `${who} has been shattered.`, "bad");
+        continue;
+      }
+      const [from, to] = [was.get(i, "state"), now.get(i, "state")];
+      if (to === ROUTING && from !== ROUTING) this.hud.log(this.tick, `${who} breaks and runs!`, "bad");
+      else if (from === ROUTING && to !== ROUTING) this.hud.log(this.tick, `${who} rallies.`, "good");
+      else if (to === 2 && from < 2) this.hud.log(this.tick, `${who} is wavering.`, "warn");
+      if (now.get(i, "melee") >= 0 && was.get(i, "melee") < 0) this.hud.log(this.tick, `${who} is fighting hand to hand.`, "warn");
     }
   }
 
@@ -183,29 +200,13 @@ export class Controller {
       case "OrderNotSent":
         if (e.side === this.viewer) log(`No way to reach ${this.name(e.unit)}: out of range, out of sight or jammed.`, "warn");
         break;
-      case "OrderReceived":
-        if (e.side === this.viewer) log(`${this.name(e.unit)} received orders.`, "quiet");
+      case "OrderAcknowledged":
+        log(`${this.name(e.unit)} reports: orders received.`, "quiet");
         break;
-      case "OrderLost":
-        if (e.side === this.viewer) log(`Messenger to ${this.name(e.unit)} arrived too late.`, "warn");
+      case "UnitLost":
+        // Only the enemy's: yours come in reports.
+        log(e.reason === "Fled" ? "An enemy block has fled the field." : "An enemy block has been shattered.", "good");
         break;
-      case "Charge":
-        if (this.isOwn(e.unit)) log(`${this.name(e.unit)} charges home!`, "good");
-        else log(`The enemy charges ${this.name(e.target)}!`, "bad");
-        break;
-      case "MoraleChanged": {
-        const who = this.name(e.unit);
-        if (e.to === "Routing") log(`${who} breaks and runs!`, "bad");
-        else if (e.from === "Routing") log(`${who} rallies.`, "good");
-        else if (e.to === "Wavering") log(`${who} is wavering.`, "warn");
-        break;
-      }
-      case "UnitLost": {
-        const own = this.isOwn(e.unit);
-        const who = own ? this.name(e.unit) : "An enemy block";
-        log(e.reason === "Fled" ? `${who} has fled the field.` : `${who} has been shattered.`, own ? "bad" : "good");
-        break;
-      }
       case "BattleEnded": {
         const result = e.winner === null ? "The battle is drawn." : e.winner === this.viewer ? "Victory!" : "Defeat.";
         log(result, e.winner === this.viewer ? "good" : e.winner === null ? "info" : "bad");
@@ -249,6 +250,7 @@ export class Controller {
         ammo: u.ammo !== null && t.get(i, "ammo") >= 0 ? { left: t.get(i, "ammo") * u.ammo, full: u.ammo } : null,
         armor: u.armor,
         intel: null,
+        news: t.get(i, "by") < 0 ? "In your sight." : `Reported ${mmss(t.get(i, "age"))} ago, by ${this.info.links[t.get(i, "by")]?.name.toLowerCase() ?? "messenger"}.`,
       };
     });
   }
@@ -280,6 +282,7 @@ export class Controller {
       weapon: null,
       ammo: null,
       armor: 0,
+      news: null,
       intel: {
         low: c.get(id, "lo"),
         high: c.get(id, "hi"),

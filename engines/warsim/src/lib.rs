@@ -24,6 +24,7 @@ mod info;
 pub mod map;
 mod perception;
 pub mod picture;
+mod reports;
 mod step;
 mod world;
 
@@ -36,7 +37,7 @@ pub use event::{EndReason, Event};
 pub use info::{BattleInfo, FormationInfo, LinkInfo, MapInfo, SideInfo, TypeInfo, UnitInfo};
 pub use map::Map;
 pub use perception::{OwnUnit, Perception, SeenEnemy};
-pub use picture::{Contact, ContactId, Picture};
+pub use picture::{Contact, ContactId, Observation, OwnEntry, Picture, Report};
 pub use warcomputer::{Losses, MoraleState};
 pub use world::{Courier, Gone, Message, Order, Phase, Side, SideId, TICK_SECS, Unit, UnitId, World};
 

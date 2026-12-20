@@ -88,43 +88,53 @@ impl World {
         self.apply_hits(&hits);
         self.update_cohesion(&intents);
         self.update_morale(&mut events);
+        self.send_reports();
         self.check_end(&mut events);
         events
     }
 
     fn deliver_couriers(&mut self, events: &mut Vec<Event>) {
         let tick = self.tick;
-        let (taken, riding): (Vec<_>, Vec<_>) =
-            self.couriers.drain(..).partition(|c| c.captured_at.is_some_and(|t| t <= tick));
-        for c in taken {
-            events.push(Event::MessageCaptured { side: c.side, unit: c.unit });
-        }
-        let (arrived, riding): (Vec<_>, Vec<_>) = riding.into_iter().partition(|c| c.arrives <= tick);
+        let (arrived, riding): (Vec<_>, Vec<_>) = self.couriers.drain(..).partition(|c| c.arrives <= tick);
         self.couriers = riding;
         for c in arrived {
-            let target_gone = match c.message {
+            if c.captured_at.is_some() {
+                // Taken on the road: nothing arrives, and no one says so.
+                events.push(Event::MessageCaptured { side: c.side, unit: c.unit });
+                continue;
+            }
+            let order = match c.message {
+                Message::Report(report) => {
+                    self.receive_report(c.side, c.unit, *report, c.link, events);
+                    continue;
+                }
+                order => order,
+            };
+            let target_gone = match order {
                 Message::Order(Order::Attack { target }) => {
                     self.picture(c.side).unit_of(target).is_none_or(|t| !self.units[t.index()].active())
                 }
                 _ => false,
             };
-            let form_secs = match c.message {
+            let form_secs = match order {
                 Message::Form(f) => self.era.formation(f).form_secs,
-                Message::Order(_) => Fx::ZERO,
+                _ => Fx::ZERO,
             };
             let cohesion_rules = &self.era.rules.cohesion;
             let u = &mut self.units[c.unit.index()];
             match u {
                 u if u.fighting() && !target_gone => {
-                    match c.message {
+                    match order {
                         Message::Order(order) => u.order = order,
                         Message::Form(f) if u.formation != Some(f) => {
                             u.formation = Some(f);
                             u.formed_at = tick + whole_secs(form_secs);
                             u.cohesion.re_form(cohesion_rules);
                         }
-                        Message::Form(_) => {}
+                        _ => {}
                     }
+                    u.ack_due = Some(c.sent);
+                    u.report_due = true;
                     events.push(Event::OrderReceived { side: c.side, unit: c.unit });
                 }
                 _ => events.push(Event::OrderLost { side: c.side, unit: c.unit }),
@@ -145,20 +155,23 @@ impl World {
     }
 
     /// Recomputes which units each side can see, from every unit and general,
-    /// taking hills, woods, towns and concealment into account, and brings each
-    /// side's contacts up to date from its best view of them.
+    /// taking hills, woods, towns and concealment into account. Each general sees
+    /// live what he can see himself; what his blocks see goes into their next
+    /// report. Before the battle, the whole side's view is live.
     pub fn update_spotting(&mut self) {
         let mut spotted: Vec<u8> = self.units.iter().map(|u| u.side.bit()).collect();
-        let command = &self.era.rules.command;
+        let era = self.era.clone();
+        let command = &era.rules.command;
         let general_skill = self.era.rules.intel.general_skill;
-        // (side, enemy block, distance, sight against it, skill) of each side's best view.
-        let mut sightings: Vec<(SideId, usize, Fx, Fx, Fx)> = Vec::new();
+        // (side, enemy block, distance, sight against it, skill, observing block) of
+        // each side's best view; no observing block when it is the general.
+        let mut sightings: Vec<(SideId, usize, Fx, Fx, Fx, Option<usize>)> = Vec::new();
         for side in &self.sides {
-            let mut observers: Vec<(Vec2, Fx, Fx, Fx)> =
-                vec![(side.general, command.general_eye, command.general_sight, general_skill)];
-            for u in self.units.iter().filter(|u| u.side == side.id && u.active()) {
+            let mut observers: Vec<(Vec2, Fx, Fx, Fx, Option<usize>)> =
+                vec![(side.general, command.general_eye, command.general_sight, general_skill, None)];
+            for (i, u) in self.units.iter().enumerate().filter(|(_, u)| u.side == side.id && u.active()) {
                 let t = self.era.unit_type(u.kind);
-                observers.push((u.pos, t.eye_height, t.sight, t.scouting));
+                observers.push((u.pos, t.eye_height, t.sight, t.scouting, Some(i)));
             }
             for (j, target) in self.units.iter().enumerate() {
                 if target.side == side.id || !target.active() {
@@ -166,9 +179,11 @@ impl World {
                 }
                 let in_contact = target.melee_with.is_some_and(|m| self.units[m.index()].side == side.id);
                 let conceal = self.era.terrain(self.map.terrain_at(target.pos)).conceal;
-                // (blur, distance, sight, skill): hand to hand, every detail is plain.
-                let mut best = in_contact.then_some((Fx::ZERO, Fx::ZERO, Fx::ONE, Fx::ONE));
-                for &(pos, eye, sight, skill) in &observers {
+                // (blur, distance, sight, skill, observer): hand to hand, every detail
+                // is plain, and the block fighting it reports it.
+                let fighting = target.melee_with.map(|m| m.index());
+                let mut best = in_contact.then_some((Fx::ZERO, Fx::ZERO, Fx::ONE, Fx::ONE, fighting));
+                for &(pos, eye, sight, skill, observer) in &observers {
                     let range = sight * conceal;
                     let d2 = pos.distance_sq(target.pos);
                     if d2 > range * range {
@@ -180,20 +195,42 @@ impl World {
                         continue;
                     }
                     if self.map.line_of_sight(pos, eye, target.pos, TARGET_HEIGHT) {
-                        best = Some((b, distance, range, skill));
+                        best = Some((b, distance, range, skill, observer));
                     }
                 }
-                if let Some((_, distance, range, skill)) = best {
+                if let Some((_, distance, range, skill, observer)) = best {
                     spotted[j] |= side.id.bit();
-                    sightings.push((side.id, j, distance, range, skill));
+                    sightings.push((side.id, j, distance, range, skill, observer));
                 }
             }
         }
         for (u, bits) in self.units.iter_mut().zip(spotted) {
             u.spotted_by = bits;
+            u.sighted.clear();
         }
-        for (side, j, distance, range, skill) in sightings {
-            self.observe(side, j, distance, range, skill);
+        let live = self.phase != Phase::Battle;
+        for (side, j, distance, range, skill, observer) in sightings {
+            match observer {
+                Some(i) if !live => self.units[i].sighted.push((j as u32, distance, range, skill)),
+                _ => {
+                    let o = self.observation(j, distance, range, skill);
+                    self.observe(side, &o);
+                }
+            }
+        }
+        // The general's own blocks: all of them before the battle, and then those
+        // he can see himself.
+        for i in 0..self.units.len() {
+            let u = &self.units[i];
+            let general = self.side(u.side).general;
+            let sight = command.general_sight * self.era.terrain(self.map.terrain_at(u.pos)).conceal;
+            let seen = live
+                || (u.active()
+                    && general.distance_sq(u.pos) <= sight * sight
+                    && self.map.line_of_sight(general, command.general_eye, u.pos, TARGET_HEIGHT));
+            if seen {
+                self.learn_own(u.id, self.snapshot(u.id));
+            }
         }
     }
 
@@ -206,12 +243,14 @@ impl World {
         (e.active() && e.seen_by(u.side)).then_some(j)
     }
 
-    /// Map cells `side` can currently see, one byte per cell. For drawing fog of war.
+    /// Map cells `side`'s general can see for himself, one byte per cell; before
+    /// the battle, those the whole side can see. For drawing fog of war.
     pub fn visible_cells(&self, side: SideId) -> Vec<u8> {
         let s = self.side(side);
         let command = &self.era.rules.command;
         let mut observers = vec![(s.general, command.general_eye, command.general_sight)];
-        for u in self.units.iter().filter(|u| u.side == side && u.active()) {
+        let live = self.phase != Phase::Battle;
+        for u in self.units.iter().filter(|u| live && u.side == side && u.active()) {
             let t = self.era.unit_type(u.kind);
             observers.push((u.pos, t.eye_height, t.sight));
         }
@@ -657,6 +696,7 @@ impl World {
                 u.gone = Some(Gone::Fled);
                 u.melee_with = None;
                 events.push(Event::UnitLost { side: u.side, unit: u.id, reason: Gone::Fled });
+                u.report_due = true;
                 continue;
             }
             u.pos = bounds.clamp(it.dest);
@@ -773,6 +813,7 @@ impl World {
             u.morale = morale;
             if state != u.state {
                 events.push(Event::MoraleChanged { side: u.side, unit: u.id, from: u.state, to: state });
+                u.report_due = true;
                 if state == MoraleState::Routing {
                     newly_routed.push(i);
                     u.times_routed = u.times_routed.saturating_add(1);
@@ -788,6 +829,7 @@ impl World {
                 u.gone = Some(Gone::Shattered);
                 u.melee_with = None;
                 events.push(Event::UnitLost { side: u.side, unit: u.id, reason: Gone::Shattered });
+                u.report_due = true;
             }
         }
 

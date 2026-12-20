@@ -297,6 +297,11 @@ pub struct CommandRules {
     /// A messenger passing within this many metres of an enemy block risks
     /// capture (see `LinkDef::capture_risk`).
     pub capture_distance: Fx,
+    /// Seconds between a block's routine reports to its general.
+    pub report_every: Fx,
+    /// Seconds a block waits after a report before sending another with news:
+    /// orders received, a change of heart, a new enemy in sight.
+    pub report_gap: Fx,
     /// How fast a general rides about the field, in m/s.
     pub general_speed: Fx,
     /// How far the general can see, in metres: by eye, or with a telescope.
@@ -310,6 +315,8 @@ impl Default for CommandRules {
         CommandRules {
             links: Vec::new(),
             capture_distance: Fx::from_int(300),
+            report_every: Fx::from_int(120),
+            report_gap: Fx::from_int(20),
             general_speed: Fx::from_int(4),
             general_sight: Fx::from_int(1500),
             general_eye: Fx::from_int(3),

@@ -146,12 +146,15 @@ impl World {
         Ok(events)
     }
 
+    /// The unit is `side`'s. Once the battle runs, its general may not know a
+    /// block has left the field: the order goes, and is lost.
     fn check_own_unit(&self, side: SideId, unit: UnitId) -> Result<(), CommandError> {
         let u = self.units.get(unit.index()).ok_or(CommandError::UnknownUnit)?;
         if u.side != side {
             return Err(CommandError::NotYourUnit);
         }
-        if !u.active() {
+        let known_gone = self.picture(side).own.get(&unit).is_some_and(|e| e.gone.is_some());
+        if known_gone || (self.phase != Phase::Battle && !u.active()) {
             return Err(CommandError::UnitGone);
         }
         Ok(())
@@ -177,6 +180,9 @@ impl World {
         for &link in &self.unit_type(unit).link_ids.clone() {
             let route = self.route(side, from, unit, era.link(link));
             if let Transmission::Sent { secs, captured } = transmit(era.link(link), &route, &mut self.rng) {
+                // He expects word back within twice the ride, and a little more.
+                let expect_by = self.tick + secs * 2 + whole(self.era.rules.command.report_gap) + 30;
+                self.pictures[side.index()].unacked.insert(unit, (self.tick, expect_by));
                 self.couriers.push(Courier {
                     id: self.next_courier,
                     side,
@@ -196,9 +202,9 @@ impl World {
         Event::OrderNotSent { side, unit }
     }
 
-    /// Measures a message's route from `from` to `unit` for `link`: only what the
-    /// link can be stopped by.
-    fn route(&self, side: SideId, from: Vec2, unit: UnitId, link: &Link) -> Route {
+    /// Measures a message's route between the general at `from` and `unit` for
+    /// `link`: only what the link can be stopped by.
+    pub(crate) fn route(&self, side: SideId, from: Vec2, unit: UnitId, link: &Link) -> Route {
         let to = self.unit(unit).pos;
         let command = &self.era.rules.command;
         let line_of_sight = link.needs_line_of_sight
@@ -230,4 +236,8 @@ impl World {
         };
         Route { distance: from.distance(to), line_of_sight, exposure, jamming }
     }
+}
+
+fn whole(secs: Fx) -> u32 {
+    secs.round_int().clamp(0, i64::from(u32::MAX / 4)) as u32
 }
