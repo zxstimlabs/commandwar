@@ -1,17 +1,11 @@
-use std::collections::BTreeMap;
-
 use cw_math::{Fx, Rng, Vec2};
 use warcomputer::MoraleState;
-use warsim::{Command, ContactId, Order, OwnUnit, Perception, Phase, SeenEnemy, UnitId};
+use warsim::{Command, Directive, OwnUnit, Perception, Phase, Task};
 
 use crate::Commander;
-use crate::assess::{Sized, attack_score, guess_morale};
+use crate::assess::Sized;
+use crate::lead::{Lead, direction_to_enemy, enemy_center, known_enemies, lead_blocks, sized_own};
 use crate::role::{Role, role};
-
-/// Foot forms square when enemy horse comes this close, in metres...
-const SQUARE_ALARM: i64 = 800;
-/// ...and re-forms once no horse is within this distance.
-const SQUARE_RELEASE: i64 = 1200;
 
 /// Character traits that make one AI general play differently from another.
 #[derive(Clone, Debug)]
@@ -32,7 +26,8 @@ impl Default for Personality {
 
 /// The opponent AI: deploys guns on good ground, then each turn weighs every
 /// fight it knows about with WarComputer's odds and sends orders by courier
-/// like any player.
+/// like any player. Its commanders get directives: attack while it is
+/// attacking, hold otherwise.
 pub struct GeneralAi {
     pub personality: Personality,
     rng: Rng,
@@ -60,14 +55,7 @@ impl GeneralAi {
 
     fn battle(&mut self, view: &Perception) -> Vec<Command> {
         let mut cmds = Vec::new();
-        // The enemies it acts on: its picture's contacts, less stale ones.
-        let horizon = self.personality.memory_ticks;
-        let known: Vec<(ContactId, Sized)> = view
-            .enemies
-            .iter()
-            .filter(|e| !e.lost && view.tick.saturating_sub(e.seen) <= horizon)
-            .map(|e| (e.id, sized_enemy(e)))
-            .collect();
+        let known = known_enemies(view, self.personality.memory_ticks);
 
         // Overall posture: attack if strong enough or aggressive enough.
         let own_power: Fx = view
@@ -86,113 +74,11 @@ impl GeneralAi {
         let aggression = view.aggression.unwrap_or(self.personality.aggression);
         let attacking = ratio + aggression + jitter > Fx::ratio(16, 10);
 
-        let mut targeted: BTreeMap<ContactId, u32> = BTreeMap::new();
-        for u in &view.own {
-            if let Order::Attack { target } = u.order {
-                *targeted.entry(target).or_default() += 1;
-            }
-        }
-
-        for u in &view.own {
-            if u.order_pending || u.in_melee || u.state == MoraleState::Routing {
-                continue;
-            }
-            let t = view.era.unit_type(u.kind);
-            let my_role = role(t);
-            let me = sized_own(u);
-
-            // Foot that knows a formation facing every way (a square) forms it when
-            // enemy horse comes close, stands fast in it, and returns to its first
-            // formation once the horse has gone.
-            if my_role == Role::Foot
-                && let Some(guard) = t.formation_ids.iter().copied().find(|&f| view.era.formation(f).all_round)
-            {
-                let horse_within = |d: i64| {
-                    known.iter().any(|(_, e)| {
-                        e.state != MoraleState::Routing
-                            && role(view.era.unit_type(e.kind)) == Role::Mounted
-                            && e.pos.distance(u.pos) < Fx::from_int(d)
-                    })
-                };
-                if u.formation == Some(guard) {
-                    if horse_within(SQUARE_RELEASE) {
-                        continue;
-                    }
-                    cmds.push(Command::Form { unit: u.id, formation: t.formation_ids[0] });
-                    continue;
-                }
-                if horse_within(SQUARE_ALARM) {
-                    cmds.push(Command::Form { unit: u.id, formation: guard });
-                    continue;
-                }
-            }
-
-            // Pull wavering units back to the general to recover.
-            if u.state == MoraleState::Wavering {
-                let near_enemy = known.iter().any(|(_, e)| e.pos.distance(u.pos) < Fx::from_int(350));
-                if near_enemy && !matches!(u.order, Order::Move { .. }) {
-                    let back = u.pos + (view.at - u.pos).normalize_or_zero() * Fx::from_int(300);
-                    cmds.push(order(u.id, Order::Move { to: back }));
-                }
-                continue;
-            }
-
-            // Skirmishers with nothing left to throw fall back behind the line.
-            if t.engage_range > Fx::ZERO && me.out_of_ammo && t.melee < Fx::ONE {
-                let from_general = u.pos.distance(view.at);
-                if !matches!(u.order, Order::Move { .. }) && from_general > Fx::from_int(250) {
-                    let step = Fx::from_int(400).min(from_general - Fx::from_int(150));
-                    let back = u.pos + (view.at - u.pos).normalize_or_zero() * step;
-                    cmds.push(order(u.id, Order::Move { to: view.map.bounds().clamp(back) }));
-                }
-                continue;
-            }
-
-            // Keep a valid attack going rather than dithering between targets.
-            // Infantry can't catch routing men, so it doesn't try.
-            let worth_chasing = |e: &Sized| my_role != Role::Foot || e.state != MoraleState::Routing;
-            if let Order::Attack { target } = u.order
-                && known.iter().any(|(id, e)| *id == target && worth_chasing(e))
-            {
-                continue;
-            }
-
-            let reach = match my_role {
-                Role::Mounted => Fx::from_int(1400),
-                Role::Guns => Fx::from_int(1600),
-                Role::Foot if attacking => Fx::from_int(3000),
-                Role::Foot => Fx::from_int(450),
-            };
-            let best = known
-                .iter()
-                .filter(|(_, e)| e.pos.distance(u.pos) <= reach && worth_chasing(e))
-                .map(|(id, e)| {
-                    // Spread out: each unit already on a target makes it less attractive.
-                    let crowd = Fx::ONE + Fx::from_int(i64::from(targeted.get(id).copied().unwrap_or(0))) / 2;
-                    (*id, attack_score(view, &me, e) / crowd)
-                })
-                .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)));
-
-            let threshold = match my_role {
-                Role::Mounted => Fx::ratio(13, 10) - aggression / 2,
-                _ => Fx::ratio(7, 10) - aggression / 2,
-            };
-            match best {
-                Some((id, score)) if score >= threshold => {
-                    *targeted.entry(id).or_default() += 1;
-                    cmds.push(order(u.id, Order::Attack { target: id }));
-                }
-                _ if attacking && my_role != Role::Mounted => {
-                    // Nothing worth hitting in reach: advance to find the enemy.
-                    let goal = advance_point(view, u);
-                    let already = matches!(u.order, Order::Move { to } if to.distance(goal) < Fx::from_int(150));
-                    if !already && u.pos.distance(goal) > Fx::from_int(100) {
-                        cmds.push(order(u.id, Order::Move { to: goal }));
-                    }
-                }
-                _ => {}
-            }
-        }
+        // Directives to the commanders who answer to him, and orders to the
+        // blocks that do.
+        self.direct(view, attacking, &mut cmds);
+        let mine: Vec<&OwnUnit> = view.own.iter().filter(|u| u.leader.is_none()).collect();
+        lead_blocks(view, &mine, &known, &Lead { attacking, aggression, goal: None, limit: None }, &mut cmds);
 
         // Ride to stay close behind the army: shorter courier rides, steadier troops.
         if let Some(spot) = general_spot(view)
@@ -201,6 +87,20 @@ impl GeneralAi {
             cmds.push(Command::MoveGeneral { to: spot });
         }
         cmds
+    }
+
+    /// Directs the commanders who answer to the general: towards the enemy while
+    /// attacking, holding where they stand otherwise.
+    fn direct(&mut self, view: &Perception, attacking: bool, cmds: &mut Vec<Command>) {
+        for l in view.leaders.iter().filter(|l| l.superior.is_none() && !l.directive_pending) {
+            let task = l.directive.map(|d| d.task);
+            let directive = match (attacking, task) {
+                (true, Some(Task::Attack)) | (false, None | Some(Task::Hold)) => continue,
+                (true, _) => Directive::new(Task::Attack, enemy_center(view)),
+                (false, _) => Directive::new(Task::Hold, l.pos),
+            };
+            cmds.push(Command::Direct { leader: l.id, directive });
+        }
     }
 }
 
@@ -221,54 +121,8 @@ impl Commander for GeneralAi {
     }
 }
 
-fn order(unit: UnitId, order: Order) -> Command {
-    Command::Order { unit, order }
-}
-
-fn sized_own(u: &OwnUnit) -> Sized {
-    Sized {
-        kind: u.kind,
-        pos: u.pos,
-        facing: u.facing,
-        men: u.men,
-        morale: u.morale,
-        state: u.state,
-        formation: u.formation,
-        out_of_ammo: u.ammo.is_some_and(|a| a <= Fx::ZERO),
-    }
-}
-
-fn sized_enemy(e: &SeenEnemy) -> Sized {
-    Sized {
-        kind: e.kind,
-        pos: e.pos,
-        facing: e.facing,
-        men: e.men,
-        morale: guess_morale(e.state),
-        state: e.state,
-        formation: e.formation,
-        out_of_ammo: false,
-    }
-}
-
 fn power(view: &Perception, u: &Sized) -> Fx {
     warcomputer::odds::power(&crate::assess::force(view, u), &view.era.rules)
-}
-
-fn enemy_center(view: &Perception) -> Vec2 {
-    let n = view.enemy_zones.len().max(1) as i64;
-    view.enemy_zones.iter().fold(Vec2::ZERO, |acc, z| acc + z.center() * (Fx::ONE / n))
-}
-
-fn direction_to_enemy(view: &Perception) -> Vec2 {
-    (enemy_center(view) - view.own_zone.center()).normalize_or_zero()
-}
-
-/// Where to advance to: straight towards the enemy, 400 m at a time, keeping the
-/// unit's place in the line.
-fn advance_point(view: &Perception, u: &OwnUnit) -> Vec2 {
-    let dir = direction_to_enemy(view);
-    view.map.bounds().clamp(u.pos + dir * Fx::from_int(400))
 }
 
 /// Highest ground in the deployment zone with a view towards the enemy, at least

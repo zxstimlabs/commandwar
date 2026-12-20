@@ -39,12 +39,19 @@
         ),
         command: (
             general_sight: 2500, // with a telescope, from horseback
+            links: ["aide"],     // orders and reports go by aide; drums only signal
         ),
     ),
 
     // How orders travel (engines/warcomputer/src/links.rs).
     links: {
         "aide": (name: "Aide-de-camp", speed: 6, base_delay: 20), // a written order, galloped over
+        "drums": (name: "Drums", instant: true, base_delay: 5, range: 1500), // heard, not read
+    },
+
+    // Calls every commander within earshot hears at once. Directives can wait for one.
+    signals: {
+        "advance": (name: "Beat the advance", link: "drums"),
     },
 
     // Rules of the period, as data. Each multiplies a quantity when its

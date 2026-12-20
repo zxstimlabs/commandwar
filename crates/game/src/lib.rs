@@ -9,8 +9,8 @@
 //! [`load_world`] builds one.
 
 use cw_pack::Library;
-use warbrain::{Commander, GeneralAi, Personality};
-use warsim::{Command, CommandError, Event, Phase, SideId, World};
+use warbrain::{Commander, CommanderAi, GeneralAi, Personality};
+use warsim::{Command, CommandError, Event, LeaderId, Phase, Post, SideId, World};
 
 /// A battle a library offers: one scenario of one War Pack.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -53,12 +53,17 @@ pub fn load_world(library: &Library, id: &str, seed: u64) -> Result<World, Strin
 pub struct LoggedCommand {
     pub tick: u32,
     pub side: SideId,
+    /// The commander who gave it; `None` for the general.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<LeaderId>,
     pub command: Command,
 }
 
 pub struct Game {
     pub world: World,
     ais: Vec<(SideId, Box<dyn Commander>)>,
+    /// Every commander below the generals, on every side, played by WarBrain.
+    leaders: Vec<(LeaderId, Box<dyn Commander>)>,
     log: Vec<LoggedCommand>,
     /// AI commands the world refused (a bug in the AI if this grows).
     pub ai_rejections: u32,
@@ -78,8 +83,32 @@ impl Game {
         Game::with_commanders(world, ais)
     }
 
+    /// A game where `ais` play their sides' generals. WarBrain plays every
+    /// commander below a general, the human player's included.
     pub fn with_commanders(world: World, ais: Vec<(SideId, Box<dyn Commander>)>) -> Game {
-        Game { world, ais, log: Vec::new(), ai_rejections: 0 }
+        let leaders = world
+            .leaders
+            .iter()
+            .map(|l| {
+                let brain: Box<dyn Commander> = Box::new(CommanderAi::new(Personality::default()));
+                (l.id, brain)
+            })
+            .collect();
+        Game { world, ais, leaders, log: Vec::new(), ai_rejections: 0 }
+    }
+
+    /// A game with no AI at all, commanders included: for replaying a log with
+    /// `replay_command`.
+    pub fn replay(world: World) -> Game {
+        Game { world, ais: Vec::new(), leaders: Vec::new(), log: Vec::new(), ai_rejections: 0 }
+    }
+
+    /// Applies a logged command as whoever gave it: a general or a commander.
+    pub fn replay_command(&mut self, c: &LoggedCommand) -> Result<Vec<Event>, CommandError> {
+        let post = c.by.map_or(Post::General(c.side), Post::Leader);
+        let events = self.world.apply_as(post, &c.command)?;
+        self.log.push(c.clone());
+        Ok(events)
     }
 
     pub fn is_ai(&self, side: SideId) -> bool {
@@ -89,12 +118,13 @@ impl Game {
     /// A human player's command. Applied immediately at the current tick.
     pub fn command(&mut self, side: SideId, cmd: Command) -> Result<Vec<Event>, CommandError> {
         let events = self.world.apply(side, &cmd)?;
-        self.log.push(LoggedCommand { tick: self.world.tick, side, command: cmd });
+        self.log.push(LoggedCommand { tick: self.world.tick, side, by: None, command: cmd });
         Ok(events)
     }
 
-    /// Lets the AI sides act, then advances one tick. During deployment no time
-    /// passes, but AIs still get to deploy and declare themselves ready.
+    /// Lets the AI generals and the commanders act, then advances one tick.
+    /// During deployment no time passes, but AIs still get to deploy and declare
+    /// themselves ready.
     pub fn step(&mut self) -> Vec<Event> {
         let mut events = Vec::new();
         for (side, ai) in &mut self.ais {
@@ -106,20 +136,18 @@ impl Game {
             if !due {
                 continue;
             }
-            let cmds = ai.think(&self.world.perceive(*side));
-            for cmd in cmds {
-                match self.world.apply(*side, &cmd) {
-                    Ok(ev) => {
-                        events.extend(ev);
-                        self.log.push(LoggedCommand { tick: self.world.tick, side: *side, command: cmd });
-                    }
-                    Err(e) => {
-                        if std::env::var_os("CW_DEBUG_AI").is_some() {
-                            eprintln!("t{} side {} rejected {cmd:?}: {e}", self.world.tick, side.0);
-                        }
-                        self.ai_rejections += 1
-                    }
+            let post = Post::General(*side);
+            let cmds = ai.think(&self.world.perceive_as(post));
+            self.ai_rejections += act(&mut self.world, &mut self.log, post, cmds, &mut events);
+        }
+        if self.world.phase == Phase::Battle {
+            for (leader, brain) in &mut self.leaders {
+                if !self.world.tick.is_multiple_of(brain.think_every().max(1)) {
+                    continue;
                 }
+                let post = Post::Leader(*leader);
+                let cmds = brain.think(&self.world.perceive_as(post));
+                self.ai_rejections += act(&mut self.world, &mut self.log, post, cmds, &mut events);
             }
         }
         events.extend(self.world.step());
@@ -133,6 +161,38 @@ impl Game {
     pub fn is_over(&self) -> bool {
         matches!(self.world.phase, Phase::Ended { .. })
     }
+}
+
+/// Applies an AI's commands as `post`, logging those accepted; returns how many
+/// the world refused (a bug in the AI if any are).
+fn act(
+    world: &mut World,
+    log: &mut Vec<LoggedCommand>,
+    post: Post,
+    cmds: Vec<Command>,
+    events: &mut Vec<Event>,
+) -> u32 {
+    let side = world.side_of(post);
+    let by = match post {
+        Post::Leader(l) => Some(l),
+        _ => None,
+    };
+    let mut rejected = 0;
+    for cmd in cmds {
+        match world.apply_as(post, &cmd) {
+            Ok(ev) => {
+                events.extend(ev);
+                log.push(LoggedCommand { tick: world.tick, side, by, command: cmd });
+            }
+            Err(e) => {
+                if std::env::var_os("CW_DEBUG_AI").is_some() {
+                    eprintln!("t{} {post:?} rejected {cmd:?}: {e}", world.tick);
+                }
+                rejected += 1
+            }
+        }
+    }
+    rejected
 }
 
 #[cfg(test)]
@@ -183,6 +243,18 @@ mod tests {
     }
 
     #[test]
+    fn generals_direct_and_commanders_lead() {
+        let game = ai_battle(11);
+        let log = game.log();
+        // Each general's directives to his commanders...
+        assert!(log.iter().any(|c| c.by.is_none() && matches!(c.command, Command::Direct { .. })));
+        // ...and his commanders' orders to their blocks.
+        for side in [SideId(0), SideId(1)] {
+            assert!(log.iter().any(|c| c.side == side && c.by.is_some() && matches!(c.command, Command::Order { .. })));
+        }
+    }
+
+    #[test]
     fn roman_battle_finishes_deterministically() {
         let a = ai_battle_in(BROOK, 5);
         assert!(a.is_over(), "battle still running at tick {}", a.world.tick);
@@ -198,9 +270,9 @@ mod tests {
     #[test]
     fn pinned_battles() {
         let pinned: [(&str, u64, u64); 6] = [
-            (RIDGE, 5, 0xe59a_b2b1_2839_613a),
-            (RIDGE, 11, 0xb4cd_6de8_1152_58fe),
-            (RIDGE, 21, 0x8730_c2c3_6cd6_0d39),
+            (RIDGE, 5, 0x15d0_da42_2cf8_0a80),
+            (RIDGE, 11, 0x438e_1bed_1092_a95d),
+            (RIDGE, 21, 0xfccb_d0a4_d496_aadb),
             (BROOK, 5, 0x2bcb_ba13_f9f8_fb0c),
             (BROOK, 11, 0x8df4_6e43_eaf8_5b9e),
             (BROOK, 21, 0x845c_a3d5_b800_9f87),
@@ -216,11 +288,11 @@ mod tests {
         let original = ai_battle(21);
         // Replay with no AI at all: just the seed and the command log.
         let world = load_world(&library(), RIDGE, 21).unwrap();
-        let mut replay = Game::with_commanders(world, Vec::new());
+        let mut replay = Game::replay(world);
         let mut log = original.log().iter().peekable();
         loop {
             while let Some(c) = log.next_if(|c| c.tick == replay.world.tick) {
-                replay.command(c.side, c.command.clone()).unwrap();
+                replay.replay_command(c).unwrap();
             }
             if replay.is_over() || replay.world.tick >= original.world.tick {
                 break;

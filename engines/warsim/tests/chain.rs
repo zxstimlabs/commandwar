@@ -12,30 +12,35 @@ use warsim::{
 const BLUE: SideId = SideId(0);
 const RED: SideId = SideId(1);
 
-/// The Ridge as "chain": Blue's line split between a left and a right wing, the
-/// left with a gun battery under it, and drums to signal by. Everyone sees only
-/// 300 m, so news travels by report.
+/// The Ridge as "chain": its own commands, with the left wing's commander further
+/// back, a command for the left's guns under him, and the right wing's commander
+/// out on the flank. Drums carry 1200 m, and everyone sees only 300 m, so news
+/// travels by report.
 fn chain_pack() -> String {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs/the_ridge/battle.ron");
     let ridge = std::fs::read_to_string(root).unwrap();
-    let mut s = ridge.replace(r#""the_ridge": ("#, r#""chain": ("#).replace(
-        "deploy_zone: (min: (x: 300, y: 2150), max: (x: 3700, y: 2900)),",
-        r#"deploy_zone: (min: (x: 300, y: 2150), max: (x: 3700, y: 2900)),
-                    commands: [
-                        (key: "left", name: "Left wing", pos: (x: 1300, y: 2850)),
-                        (key: "guns", name: "Left guns", under: "left", pos: (x: 1900, y: 2400)),
-                        (key: "right", name: "Right wing", pos: (x: 3600, y: 2900)),
-                    ],"#,
-    );
-    for (block, command) in [("1st Line", "left"), ("2nd Line", "left"), ("A Battery", "guns"), ("5th Line", "right")] {
-        s = s.replace(&format!(r#"(name: "{block}", "#), &format!(r#"(name: "{block}", command: "{command}", "#));
-    }
-    s.replace(
-        "art: (menu_map: \"paper\"),",
-        r#"rules: (command: (general_sight: 300, links: ["aide"], report_every: 60, report_gap: 10)),
-    links: { "drums": (name: "Drums", instant: true, base_delay: 2, range: 1200) },
-    signals: { "advance": (name: "Beat the advance", link: "drums") },"#,
-    )
+    let edits = [
+        (r#""the_ridge": ("#, r#""chain": ("#),
+        (
+            r#"(key: "blue_left", name: "Left wing", pos: (x: 1400, y: 2600)),"#,
+            r#"(key: "blue_left", name: "Left wing", pos: (x: 1300, y: 2850)),
+                        (key: "guns", name: "Left guns", under: "blue_left", pos: (x: 1900, y: 2400)),"#,
+        ),
+        (
+            r#"(key: "blue_right", name: "Right wing", pos: (x: 2700, y: 2650)),"#,
+            r#"(key: "blue_right", name: "Right wing", pos: (x: 3600, y: 2900)),"#,
+        ),
+        (r#"(name: "A Battery", "#, r#"(name: "A Battery", command: "guns", "#),
+        (
+            "art: (menu_map: \"paper\"),",
+            r#"rules: (command: (general_sight: 300, report_every: 60, report_gap: 10)),
+    links: { "drums": (name: "Drums", instant: true, base_delay: 2, range: 1200) },"#,
+        ),
+    ];
+    edits.iter().fold(ridge, |s, (a, b)| {
+        assert!(s.contains(a), "the_ridge has no {a}");
+        s.replace(a, b)
+    })
 }
 
 fn deploying() -> World {
@@ -52,8 +57,9 @@ fn fighting() -> World {
     w
 }
 
+/// One of Blue's commanders.
 fn leader_named(w: &World, name: &str) -> LeaderId {
-    w.leaders.iter().find(|l| l.name == name).unwrap().id
+    w.leaders.iter().find(|l| l.side == BLUE && l.name == name).unwrap().id
 }
 
 #[test]
@@ -62,13 +68,13 @@ fn commands_come_from_the_scenario() {
     let (left, guns) = (leader_named(&w, "Left wing"), leader_named(&w, "Left guns"));
     assert_eq!(w.leader(guns).superior, Some(left));
     assert_eq!(w.unit(unit_named(&w, "A Battery")).leader, Some(guns));
-    assert_eq!(w.unit(unit_named(&w, "3rd Line")).leader, None);
+    assert_eq!(w.unit(unit_named(&w, "Rifles")).leader, None);
     assert!(w.commands(Post::Leader(left), Post::Unit(unit_named(&w, "A Battery"))));
     assert!(!w.commands(Post::Leader(guns), Post::Unit(unit_named(&w, "1st Line"))));
     assert_eq!(w.info(BLUE).leaders.len(), 3);
-    assert!(w.info(RED).leaders.is_empty());
+    assert!(w.info(RED).leaders.iter().all(|l| w.leader(l.id).side == RED));
 
-    let broken = chain_pack().replace(r#"under: "left""#, r#"under: "right""#);
+    let broken = chain_pack().replace(r#"under: "blue_left""#, r#"under: "blue_right""#);
     let pack = common::ridge_pack("chain");
     let err =
         common::try_load("chain", "chain", &[("chain/pack.ron", &pack), ("chain/chain.ron", &broken)], 1).unwrap_err();
@@ -138,8 +144,8 @@ fn a_direct_order_takes_a_block_from_its_commander() {
     assert_eq!(w.unit(first).leader, Some(left));
 
     // A commander can't order blocks outside his command.
-    let third = unit_named(&w, "3rd Line");
-    let other = Command::Order { unit: third, order: Order::Hold };
+    let fourth = unit_named(&w, "4th Line");
+    let other = Command::Order { unit: fourth, order: Order::Hold };
     assert_eq!(w.apply_as(Post::Leader(left), &other), Err(CommandError::NotUnderYou));
 }
 
