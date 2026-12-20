@@ -1,0 +1,11 @@
+[package]
+name = "warbrain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+warcomputer = { version = "0.1.0", path = "../warcomputer" }
+cw-math = { version = "0.1.0", path = "../../crates/math" }
+cw-sim = { version = "0.1.0", path = "../../crates/sim" }
