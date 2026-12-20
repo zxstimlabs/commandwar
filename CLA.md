@@ -5,12 +5,12 @@ give when you contribute, and what we promise in return. You sign it once, with
 your GitHub account, the first time you open a pull request. It then covers all
 your contributions to CommandWar.
 
-In this agreement, **"we"** and **"us"** mean ZxStim Labs, the owner of the
-CommandWar project, and anyone who later takes over the project from us.
-**"You"** means the person or organization signing. A **"Contribution"** is
-anything you submit to us for inclusion in CommandWar, such as code, data,
-scenarios, documentation, art or text, through a pull request, an issue, a patch
-or any other channel we use for the project.
+In this agreement, **"we"** and **"us"** mean Pyhash LLC, a United States
+company that owns the CommandWar project, and anyone who later takes over the
+project from us. **"You"** means the person or organization signing. A
+**"Contribution"** is anything you submit to us for inclusion in CommandWar, such
+as code, data, scenarios, documentation, art or text, through a pull request, an
+issue, a patch or any other channel we use for the project.
 
 ## 1. You keep your copyright
 
@@ -60,6 +60,7 @@ not obliged to support them.
 
 ## 6. Signing
 
-You sign this agreement by commenting on your pull request as the CLA bot asks.
-If you are contributing for a company, contact the maintainers first so that the
-company can sign.
+When you open your first pull request, the CLA Assistant bot comments with a
+link to this agreement. Follow it, sign in with GitHub and accept. If you are
+contributing for a company, contact the maintainers first so that the company
+can sign.

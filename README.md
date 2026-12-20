@@ -112,7 +112,7 @@ request.
 
 ## License
 
-Copyright © 2026 ZxStim Labs and the CommandWar contributors.
+Copyright © 2026 Pyhash LLC and the CommandWar contributors.
 
 - **Code** is licensed under the [GNU Affero General Public License v3.0 or
   later](LICENSE). You can use, study, change and share it. If you distribute a

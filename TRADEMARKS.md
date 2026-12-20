@@ -1,7 +1,7 @@
 # CommandWar trademark policy
 
 The CommandWar code and data are open source, but the **CommandWar** name, logo
-and the commandwar.com domain are trademarks of ZxStim Labs. The licenses in this
+and the commandwar.com domain are trademarks of Pyhash LLC. The licenses in this
 repository cover the code and data. They do not give permission to use the
 trademarks.
 
@@ -25,7 +25,7 @@ policy keeps that clear while leaving you free to use the code.
 - Call your game, fork, product, service or company CommandWar, or a name that
   is confusingly similar.
 - Distribute a modified version under the CommandWar name, or in a way that
-  suggests it is official or endorsed by ZxStim Labs.
+  suggests it is official or endorsed by Pyhash LLC.
 - Use the CommandWar logo, or a domain name, store page, social media account or
   app name that includes CommandWar.
 
