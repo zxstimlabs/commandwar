@@ -11,11 +11,11 @@ export default defineConfig({
   worker: { format: "es" },
   build: {
     target: "es2022",
-    // Two pages: the menu at / and the battle at /battle.
     rolldownOptions: {
       input: {
         index: resolve(import.meta.dirname, "index.html"),
         battle: resolve(import.meta.dirname, "battle.html"),
+        brandkit: resolve(import.meta.dirname, "brandkit.html"),
       },
     },
   },
