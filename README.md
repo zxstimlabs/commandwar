@@ -67,7 +67,8 @@ Around them:
 | `crates/game` | Runs a battle with WarBrain commanders and records the command log |
 | `crates/wasm` | WebAssembly bindings for the browser |
 | `crates/cli` | Headless AI-against-AI battle runner for balance work |
-| `data/` | Eras (units, weapons, terrain rules) and scenarios, in RON |
+| `crates/pack` | Finds, orders and merges War Packs |
+| `packs/` | War Packs: eras, battles and anything else, in RON |
 | `web/` | The browser game: TypeScript, PixiJS and Vite |
 
 **Battles are deterministic.** The same seed and the same orders always give the
@@ -98,17 +99,18 @@ Test the engines and the simulation:
 cargo test --workspace
 ```
 
-Fight 200 AI-against-AI battles and print the balance, or narrate one battle in
-detail:
+Fight 200 AI-against-AI battles and print the balance, narrate one battle in
+detail, or list the battles the War Packs hold:
 
 ```sh
-cargo run --release -p cw-cli -- --battles 200
+cargo run --release -p cw-cli -- --battles 200 --scenario the_brook
 cargo run --release -p cw-cli -- --trace 7
+cargo run --release -p cw-cli -- --list
 ```
 
 ## Contributing
 
-Contributions are welcome: new eras and scenarios, AI improvements, combat
+Contributions are welcome: new War Packs (eras, battles), AI improvements, combat
 modelling, the interface and bug fixes. Read [CONTRIBUTING.md](CONTRIBUTING.md)
 first. You'll be asked to sign a short contributor agreement on your first pull
 request.
@@ -121,8 +123,8 @@ Copyright © 2026 Pyhash LLC and the CommandWar contributors.
   later](LICENSE). You can use, study, change and share it. If you distribute a
   modified version, or run one as an online service, you must share its source
   under the same license.
-- **Eras and scenarios** in `data/` are licensed under [Creative Commons
-  Attribution-ShareAlike 4.0](data/LICENSE).
+- **War Packs** in `packs/` are licensed under [Creative Commons
+  Attribution-ShareAlike 4.0](packs/LICENSE).
 - **The CommandWar name and logo** are trademarks and are not covered by these
   licenses. Forks are welcome under another name. See
   [TRADEMARKS.md](TRADEMARKS.md).

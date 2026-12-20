@@ -2,14 +2,14 @@
 // or &spectate (AI on both sides). The menu builds these links with battleUrl().
 import "../theme.css";
 import "../style.css";
-import { findBattle } from "../battles";
+import { PACKS } from "../battles";
 import { Controller } from "../controller";
 import { Hud } from "../hud";
 import type { FromWorker, ToWorker } from "../protocol";
 import { BattleView } from "../view/battle";
 
 const params = new URLSearchParams(location.search);
-const battle = findBattle(params.get("scenario"));
+const scenario = params.get("scenario") ?? "";
 const seed = Number(params.get("seed") ?? Math.floor(Math.random() * 1e9)) >>> 0;
 const viewer = Number(params.get("side") ?? 0);
 const spectate = params.has("spectate");
@@ -38,4 +38,4 @@ worker.onmessage = async (e: MessageEvent<FromWorker>) => {
 
 const sides = 2;
 const ai = spectate ? [0, 1] : Array.from({ length: sides }, (_, i) => i).filter((i) => i !== viewer);
-worker.postMessage({ type: "init", era: battle.era, scenario: battle.scenario, seed, viewer, ai } satisfies ToWorker);
+worker.postMessage({ type: "init", packs: PACKS, scenario, seed, viewer, ai } satisfies ToWorker);

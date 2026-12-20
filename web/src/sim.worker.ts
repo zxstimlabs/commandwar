@@ -1,6 +1,6 @@
 // Runs the Rust simulation (compiled to WASM) off the UI thread, so the map never
 // stutters however busy the battle or the AI gets.
-import init, { Battle } from "./wasm-pkg/cw_wasm.js";
+import init, { Battle, listBattles } from "./wasm-pkg/cw_wasm.js";
 import type { Event } from "./generated/Event";
 import type { Phase } from "./generated/Phase";
 import type { FromWorker, ToWorker } from "./protocol";
@@ -76,7 +76,9 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     switch (msg.type) {
       case "init": {
         await init();
-        battle = new Battle(msg.era, msg.scenario, msg.seed, msg.viewer, Uint8Array.from(msg.ai));
+        const ids = (JSON.parse(listBattles(msg.packs)) as { id: string }[]).map((b) => b.id);
+        const scenario = ids.includes(msg.scenario) ? msg.scenario : ids[0];
+        battle = new Battle(msg.packs, scenario, msg.seed, msg.viewer, Uint8Array.from(msg.ai));
         post({
           type: "ready",
           info: JSON.parse(battle.info()),

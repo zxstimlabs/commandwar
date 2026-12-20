@@ -5,7 +5,7 @@ export default defineConfig({
   // Relative asset paths, so the built site works from any folder or subpath.
   base: "./",
   server: {
-    // Era and scenario files live in ../data and are imported as raw text.
+    // War Packs live in ../packs and are bundled as raw text.
     fs: { allow: [".."] },
   },
   worker: { format: "es" },

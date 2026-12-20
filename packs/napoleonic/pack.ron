@@ -1,0 +1,10 @@
+(
+    id: "napoleonic",
+    name: "Napoleonic Wars",
+    version: "0.1.0",
+    description: "Line, column and square, c. 1800–1815. A test era that keeps the engines era-neutral.",
+    authors: ["CommandWar contributors"],
+    license: "CC-BY-SA-4.0",
+    files: ["era.ron"],
+    experimental: true,
+)

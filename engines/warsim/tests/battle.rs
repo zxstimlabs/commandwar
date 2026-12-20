@@ -1,14 +1,19 @@
 use cw_math::{Fx, Vec2};
 use warsim::{Command, CommandError, Event, Order, Phase, SideId, UnitId, World};
 
-const ERA: &str = include_str!("../../../data/eras/napoleonic.ron");
-const RIDGE: &str = include_str!("../../../data/scenarios/the_ridge.ron");
-
 const BLUE: SideId = SideId(0);
 const RED: SideId = SideId(1);
 
+/// A scenario from the War Packs in `packs/`.
+fn load(scenario: &str, seed: u64) -> World {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+    let library = cw_pack::Library::new(&cw_pack::read_dir(&root).unwrap()).unwrap();
+    let content = library.resolve(scenario).unwrap();
+    World::load(|s| content.section_ron(s), scenario, seed).expect("packs load")
+}
+
 fn world(seed: u64) -> World {
-    World::from_ron(ERA, RIDGE, seed).expect("data files load")
+    load("the_ridge", seed)
 }
 
 fn unit_named(w: &World, name: &str) -> UnitId {

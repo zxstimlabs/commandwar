@@ -189,6 +189,20 @@ impl World {
         Ok(World::new(era, scenario, seed))
     }
 
+    /// Loads the scenario `scenario` from merged War Pack content. `section`
+    /// returns one of the content's sections as RON text (see `cw-pack`); WarSim
+    /// reads `era` and `scenarios`.
+    pub fn load(section: impl Fn(&str) -> Option<String>, scenario: &str, seed: u64) -> Result<World, LoadError> {
+        let need = |name: &str| section(name).ok_or_else(|| LoadError(format!("the packs have no `{name}` section")));
+        let era = Era::from_ron(&need("era")?)?;
+        let scenarios: std::collections::BTreeMap<String, Box<ron::value::RawValue>> =
+            crate::data::parse_ron("scenarios", &need("scenarios")?)?;
+        let src = scenarios.get(scenario).ok_or_else(|| LoadError(format!("no scenario named {scenario}")))?;
+        let scenario = Scenario::from_ron(src.get_ron(), &era)
+            .map_err(|e| LoadError(format!("scenarios.{scenario}: {}", e.0.trim_start_matches("scenario: "))))?;
+        Ok(World::new(era, scenario, seed))
+    }
+
     pub fn new(era: Era, scenario: Scenario, seed: u64) -> World {
         let mut map = scenario.map;
         for (i, t) in era.terrain.iter().enumerate() {

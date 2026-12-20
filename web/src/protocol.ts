@@ -16,7 +16,8 @@ export interface SideSummary {
 }
 
 export type ToWorker =
-  | { type: "init"; era: string; scenario: string; seed: number; viewer: number; ai: number[] }
+  /** `packs`: the bundled War Packs (see battles.ts). An unknown `scenario` loads the first battle. */
+  | { type: "init"; packs: string; scenario: string; seed: number; viewer: number; ai: number[] }
   | { type: "command"; command: Command }
   /** Battle seconds per real second; 0 pauses. */
   | { type: "speed"; ticksPerSecond: number };

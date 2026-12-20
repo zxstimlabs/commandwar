@@ -1,0 +1,74 @@
+# War Packs
+
+Everything a battle is made of, from the rules of an era to the map of one
+afternoon's fighting, lives in War Packs. A pack can be an era, a battle or
+anything else, and it can build on other packs. The engines contain no era: they
+read what the packs give them.
+
+| Pack | What it is |
+| --- | --- |
+| `roman` | The Roman Republic: weapons, unit types, terrain and rules |
+| `the_brook` | A battle, built on `roman` |
+| `napoleonic` | A Napoleonic test era that keeps the engines era-neutral |
+| `the_ridge` | A test battle, built on `napoleonic` |
+
+## Making a pack
+
+A pack is a folder with a manifest, `pack.ron`, and the content files it lists:
+
+```ron
+(
+    id: "the_brook",            // must match the folder name
+    name: "The Brook",
+    version: "0.1.0",
+    description: "A legion against a Gallic host across a brook valley.",
+    authors: ["Your name"],
+    license: "CC-BY-SA-4.0",
+    depends: ["roman"],         // packs this one builds on, loaded first
+    files: ["battle.ron"],      // content files, merged in this order
+    experimental: false,        // true while it is unbalanced or unfinished
+)
+```
+
+Each content file is a RON struct whose fields are **sections**:
+
+| Section | Read by | What it holds |
+| --- | --- | --- |
+| `era` | WarSim, WarComputer | Rules, weapons, unit types, terrain |
+| `scenarios` | WarSim | Battles by id: map, sides, armies |
+| `art` | Front-ends only | How the battle is presented, such as `menu_map: "papyrus"` |
+
+The existing packs are the best guide to the fields. Numbers are in metres,
+seconds and men; morale and modifiers are fractions (0.25 = 25 %).
+
+## Building on another pack
+
+Packs load after the packs they depend on, and a later pack overrides an earlier
+one by key. Maps and structs merge key by key, all the way down; anything else (a
+number, a list, an enum variant) is replaced whole. So a pack lists only what it
+changes:
+
+```ron
+(
+    era: (
+        unit_types: {
+            "veteran_cohort": (morale: 0.95),  // everything else stays as in roman
+        },
+    ),
+)
+```
+
+## Checking a pack
+
+```sh
+cargo run --release -p cw-cli -- --list                     # the battles the packs hold
+cargo run --release -p cw-cli -- --scenario the_brook       # fight it 50 times, AI against AI
+cargo run --release -p cw-cli -- --scenario the_brook --trace 7
+```
+
+Errors name the file, line and column, or the section and key.
+
+## Licence
+
+Packs in this folder are licensed under [CC BY-SA 4.0](LICENSE). Every pack
+states its licence in its manifest.

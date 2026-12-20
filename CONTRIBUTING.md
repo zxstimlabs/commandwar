@@ -1,7 +1,7 @@
 # Contributing to CommandWar
 
-Thank you for helping. Bug reports, new eras and scenarios, AI and combat
-improvements, interface work and documentation are all welcome.
+Thank you for helping. Bug reports, new War Packs (eras and battles), AI and
+combat improvements, interface work and documentation are all welcome.
 
 ## Before you start
 
@@ -63,19 +63,19 @@ before and after results from the AI-against-AI runner:
 cargo run --release -p cw-cli -- --battles 200
 ```
 
-## Eras and scenarios
+## War Packs
 
-Eras (`data/eras/`) define unit types, weapons, terrain and morale rules.
-Scenarios (`data/scenarios/`) define a map and two armies. Both are
-[RON](https://github.com/ron-rs/ron) files, and the existing ones are the best
-guide to the format. To make a new scenario playable in the browser, add it to
-`BATTLES` in `web/src/battles.ts`.
+Eras, battles and everything else the game is made of live in War Packs, under
+`packs/`. A pack can build on others: The Brook builds on the Roman Republic.
+[packs/README.md](packs/README.md) explains the format. A new battle needs no
+code: once its pack is in `packs/`, the menu and the CLI list it.
+Check yours with `cargo run --release -p cw-cli -- --list`.
 
 Historical accuracy matters, but the game comes first. Say in your pull request
 where the numbers come from and what you simplified.
 
-Contributions to `data/` are licensed under
-[CC BY-SA 4.0](data/LICENSE), and the rest under the
+Contributions to `packs/` are licensed under
+[CC BY-SA 4.0](packs/LICENSE), and the rest under the
 [AGPL-3.0-or-later](LICENSE). Only submit work you created or have the right to
 share under these licenses.
 

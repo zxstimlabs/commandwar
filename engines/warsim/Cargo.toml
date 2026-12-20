@@ -13,6 +13,9 @@ ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 ts-rs = { version = "12.0.1", optional = true }
 
+[dev-dependencies]
+cw-pack = { version = "0.1.0", path = "../../crates/pack" }
+
 [features]
 # Export TypeScript types for the web front-end (cargo test --features ts).
 ts = ["dep:ts-rs", "cw-math/ts", "warcomputer/ts"]

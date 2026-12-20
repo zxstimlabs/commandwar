@@ -1,33 +1,33 @@
-// Every battle the game offers. The menu lists them in this order and the battle
-// page loads them by id. Names, armies and maps come from the data files, so a
-// new scenario only needs a line here.
-import napoleonic from "../../data/eras/napoleonic.ron?raw";
-import roman from "../../data/eras/roman.ron?raw";
-import theBrook from "../../data/scenarios/the_brook.ron?raw";
-import theRidge from "../../data/scenarios/the_ridge.ron?raw";
+// Every battle the game offers comes from the War Packs in packs/, bundled here
+// as text. The menu lists their scenarios (`listBattles` in the simulation) and
+// the battle page loads one by its id. A new battle is a new pack: no code.
 import type { MapStyle } from "./menu/theatre-map";
 
+const files = import.meta.glob("../../packs/**/*.ron", { query: "?raw", import: "default", eager: true }) as Record<
+  string,
+  string
+>;
+
+/** Every pack file keyed by its path inside packs/, as JSON for the simulation. */
+export const PACKS: string = JSON.stringify(
+  Object.fromEntries(Object.entries(files).map(([path, text]) => [path.replace(/^.*\/packs\//, ""), text])),
+);
+
+/** One battle, as the simulation's `listBattles` describes it. */
 export interface BattleDef {
-  /** Used in the battle page's URL. */
+  /** The scenario's id, used in the battle page's URL. */
   id: string;
-  /** Era rules, as RON text. */
-  era: string;
-  /** Map and armies, as RON text. */
-  scenario: string;
-  /** How the menu draws its map: in the style of the era. */
-  map: MapStyle;
+  /** The War Pack that holds it. */
+  pack: string;
   /** A test battle that is not balanced yet. */
-  experimental?: boolean;
+  experimental: boolean;
+  /** The pack's art section: how front-ends present it. */
+  art: { menu_map?: MapStyle } | null;
 }
 
-export const BATTLES: BattleDef[] = [
-  { id: "the_brook", era: roman, scenario: theBrook, map: "papyrus" },
-  { id: "the_ridge", era: napoleonic, scenario: theRidge, map: "paper", experimental: true },
-];
-
-/** The battle with this id, or the first one. */
-export function findBattle(id: string | null): BattleDef {
-  return BATTLES.find((b) => b.id === id) ?? BATTLES[0];
+/** How the menu draws a battle's map: in the style of its era. */
+export function menuMap(def: BattleDef): MapStyle {
+  return def.art?.menu_map ?? "paper";
 }
 
 export interface BattleOptions {

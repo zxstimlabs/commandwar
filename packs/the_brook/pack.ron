@@ -1,0 +1,10 @@
+(
+    id: "the_brook",
+    name: "The Brook",
+    version: "0.1.0",
+    description: "A legion against a Gallic host across a brook valley.",
+    authors: ["CommandWar contributors"],
+    license: "CC-BY-SA-4.0",
+    depends: ["roman"],
+    files: ["battle.ron"],
+)

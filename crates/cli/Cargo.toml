@@ -8,4 +8,5 @@ publish.workspace = true
 
 [dependencies]
 cw-game = { version = "0.1.0", path = "../game" }
+cw-pack = { version = "0.1.0", path = "../pack" }
 warsim = { version = "0.1.0", path = "../../engines/warsim" }

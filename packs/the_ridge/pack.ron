@@ -1,0 +1,11 @@
+(
+    id: "the_ridge",
+    name: "The Ridge",
+    version: "0.1.0",
+    description: "A Napoleonic test battle over a ridge with a reverse slope.",
+    authors: ["CommandWar contributors"],
+    license: "CC-BY-SA-4.0",
+    depends: ["napoleonic"],
+    files: ["battle.ron"],
+    experimental: true,
+)

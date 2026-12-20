@@ -1,8 +1,8 @@
 // Menu panels are addressable by hash so browser navigation works.
-import { BATTLES, type BattleDef, battleUrl } from "../battles";
+import { type BattleDef, battleUrl, menuMap, PACKS } from "../battles";
 import type { BattleInfo } from "../generated/BattleInfo";
 import { initTheatre } from "../menu/theatre-map";
-import init, { Battle } from "../wasm-pkg/cw_wasm.js";
+import init, { Battle, listBattles } from "../wasm-pkg/cw_wasm.js";
 
 interface Entry {
   def: BattleDef;
@@ -24,8 +24,9 @@ let side = 0;
 /** Reads every battle's name and armies through the simulation itself. */
 async function load(): Promise<Entry[]> {
   await init();
-  return BATTLES.map((def) => {
-    const battle = new Battle(def.era, def.scenario, 1, 0, Uint8Array.from([0, 1]));
+  const defs = JSON.parse(listBattles(PACKS)) as BattleDef[];
+  return defs.map((def) => {
+    const battle = new Battle(PACKS, def.id, 1, 0, Uint8Array.from([0, 1]));
     try {
       return { def, info: JSON.parse(battle.info()) as BattleInfo };
     } finally {
@@ -138,7 +139,7 @@ function renderPanel() {
   document.body.classList.toggle("in-panel", panel !== null);
   panelEl.hidden = panel === null;
   const setup = panel === "battle" || panel === "watch";
-  setPanelMap(panel !== null, setup ? entries[selected].def.map : undefined);
+  setPanelMap(panel !== null, setup ? menuMap(entries[selected].def) : undefined);
   const content = $("content");
   if (setup) content.innerHTML = battlePanel(panel === "watch");
   else if (panel === "how") content.innerHTML = HOW;

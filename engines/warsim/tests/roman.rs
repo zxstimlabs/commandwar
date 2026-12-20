@@ -1,11 +1,16 @@
 use cw_math::{Fx, Vec2};
 use warsim::{Command, Event, Order, SideId, UnitId, World};
 
-const ERA: &str = include_str!("../../../data/eras/roman.ron");
-const BROOK: &str = include_str!("../../../data/scenarios/the_brook.ron");
-
 const ROME: SideId = SideId(0);
 const GAULS: SideId = SideId(1);
+
+/// A scenario from the War Packs in `packs/`.
+fn load(scenario: &str, seed: u64) -> World {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+    let library = cw_pack::Library::new(&cw_pack::read_dir(&root).unwrap()).unwrap();
+    let content = library.resolve(scenario).unwrap();
+    World::load(|s| content.section_ron(s), scenario, seed).expect("packs load")
+}
 
 fn unit_named(w: &World, name: &str) -> UnitId {
     w.units.iter().find(|u| u.name == name).unwrap().id
@@ -13,7 +18,7 @@ fn unit_named(w: &World, name: &str) -> UnitId {
 
 #[test]
 fn loads_the_brook() {
-    let w = World::from_ron(ERA, BROOK, 1).expect("data files load");
+    let w = load("the_brook", 1);
     let cohort = w.unit(unit_named(&w, "Cohort I"));
     assert_eq!(cohort.ammo, Some(Fx::from_int(2)), "two pila a man");
     assert_eq!(w.unit(unit_named(&w, "Ala I")).ammo, None, "cavalry carries no missiles");
@@ -22,7 +27,7 @@ fn loads_the_brook() {
 
 #[test]
 fn pila_fly_on_the_run_before_the_lines_meet() {
-    let mut w = World::from_ron(ERA, BROOK, 7).unwrap();
+    let mut w = load("the_brook", 7);
     let (cohort, warband) = (unit_named(&w, "Cohort I"), unit_named(&w, "Helvetii"));
     let north = Some(Vec2::from_int(0, -1));
     w.apply(ROME, &Command::Deploy { unit: cohort, pos: Vec2::from_int(1300, 1760), facing: north }).unwrap();

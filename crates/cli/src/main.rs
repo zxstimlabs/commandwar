@@ -1,19 +1,22 @@
 //! Headless battle runner: AI against AI, many times, for balance and calibration.
 //!
-//!   cargo run --release -p cw-cli -- [--battles N] [--seed S] [--threads T]
-//!                                    [--era PATH] [--scenario PATH] [--verbose]
+//!   cargo run --release -p cw-cli -- [--scenario ID] [--battles N] [--seed S]
+//!                                    [--threads T] [--packs DIR] [--verbose]
 //!   cargo run --release -p cw-cli -- --trace SEED [--every MIN]   one battle, narrated
+//!   cargo run --release -p cw-cli -- --list                       the battles in the packs
 
 use std::path::PathBuf;
 use std::thread;
 use std::time::Instant;
 
-use cw_game::Game;
+use cw_game::{Game, battles, load_world};
+use cw_pack::Library;
 use warsim::{Event, MoraleState, Phase, SideId, World};
 
 struct Args {
-    era: PathBuf,
-    scenario: PathBuf,
+    packs: PathBuf,
+    scenario: String,
+    list: bool,
     battles: u32,
     seed: u64,
     threads: usize,
@@ -27,8 +30,9 @@ struct Args {
 fn parse_args() -> Result<Args, String> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut a = Args {
-        era: root.join("data/eras/roman.ron"),
-        scenario: root.join("data/scenarios/the_brook.ron"),
+        packs: root.join("packs"),
+        scenario: "the_brook".into(),
+        list: false,
         battles: 50,
         seed: 1,
         threads: thread::available_parallelism().map_or(4, |n| n.get()),
@@ -40,8 +44,9 @@ fn parse_args() -> Result<Args, String> {
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or(format!("{flag} needs a value"));
         match flag.as_str() {
-            "--era" => a.era = value()?.into(),
-            "--scenario" => a.scenario = value()?.into(),
+            "--packs" => a.packs = value()?.into(),
+            "--scenario" => a.scenario = value()?,
+            "--list" => a.list = true,
             "--battles" => a.battles = value()?.parse().map_err(|e| format!("--battles: {e}"))?,
             "--seed" => a.seed = value()?.parse().map_err(|e| format!("--seed: {e}"))?,
             "--threads" => a.threads = value()?.parse().map_err(|e| format!("--threads: {e}"))?,
@@ -50,7 +55,7 @@ fn parse_args() -> Result<Args, String> {
             "--every" => a.every = value()?.parse().map_err(|e| format!("--every: {e}"))?,
             "--help" | "-h" => {
                 println!(
-                    "AI-vs-AI battle runner\n\n  --battles N    battles to fight (50)\n  --seed S       first seed (1)\n  --threads T    worker threads\n  --era PATH     era file\n  --scenario PATH\n  --verbose      log each battle\n  --trace SEED   narrate one battle\n  --every MIN    minutes between snapshots in a trace (10)"
+                    "AI-vs-AI battle runner\n\n  --scenario ID  the battle to fight (the_brook)\n  --battles N    battles to fight (50)\n  --seed S       first seed (1)\n  --threads T    worker threads\n  --packs DIR    the War Packs folder (packs/)\n  --list         list the battles in the packs\n  --verbose      log each battle\n  --trace SEED   narrate one battle\n  --every MIN    minutes between snapshots in a trace (10)"
                 );
                 std::process::exit(0);
             }
@@ -71,8 +76,8 @@ struct Outcome {
     checksum: u64,
 }
 
-fn fight(era: &str, scenario: &str, seed: u64) -> Result<Outcome, String> {
-    let world = World::from_ron(era, scenario, seed).map_err(|e| e.to_string())?;
+fn fight(library: &Library, scenario: &str, seed: u64) -> Result<Outcome, String> {
+    let world = load_world(library, scenario, seed)?;
     let sides: Vec<SideId> = world.sides.iter().map(|s| s.id).collect();
     let mut game = Game::new(world, &sides, seed);
     let mut routs = 0;
@@ -118,15 +123,25 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let read = |p: &PathBuf| std::fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
-    let (era, scenario) = (read(&args.era), read(&args.scenario));
-    let probe = World::from_ron(&era, &scenario, 0).unwrap_or_else(|e| {
+    let library = cw_pack::read_dir(&args.packs).and_then(|files| Library::new(&files)).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
+    if args.list {
+        for b in battles(&library) {
+            let note = if b.experimental { "  (experimental)" } else { "" };
+            println!("{:<16} from pack {}{note}", b.id, b.pack);
+        }
+        return;
+    }
+    let scenario = args.scenario.as_str();
+    let probe = load_world(&library, scenario, 0).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });
     let side_names: Vec<String> = probe.sides.iter().map(|s| s.name.clone()).collect();
     if let Some(seed) = args.trace {
-        trace(&era, &scenario, seed, args.every);
+        trace(&library, scenario, seed, args.every);
         return;
     }
     println!("{} — {} battles, {} threads", probe.name, args.battles, args.threads);
@@ -137,8 +152,8 @@ fn main() {
         let chunks = seeds.chunks(seeds.len().div_ceil(args.threads.max(1)).max(1));
         let handles: Vec<_> = chunks
             .map(|chunk| {
-                let (era, scenario) = (&era, &scenario);
-                s.spawn(move || chunk.iter().map(|&seed| fight(era, scenario, seed)).collect::<Vec<_>>())
+                let library = &library;
+                s.spawn(move || chunk.iter().map(|&seed| fight(library, scenario, seed)).collect::<Vec<_>>())
             })
             .collect();
         handles.into_iter().flat_map(|h| h.join().expect("worker panicked")).collect::<Result<Vec<_>, _>>()
@@ -191,7 +206,7 @@ fn main() {
 
     // Determinism self-check: the first battle again must match bit for bit.
     if let Some(first) = outcomes.first() {
-        let again = fight(&era, &scenario, first.seed).expect("rerun");
+        let again = fight(&library, scenario, first.seed).expect("rerun");
         let ok = again.checksum == first.checksum;
         println!("determinism check (seed {}): {}", first.seed, if ok { "ok" } else { "MISMATCH" });
         if !ok {
@@ -203,8 +218,8 @@ fn main() {
 
 /// Fights one battle and narrates it: every charge, rout, rally and loss, plus a
 /// snapshot of every unit at a fixed interval.
-fn trace(era: &str, scenario: &str, seed: u64, every_min: u32) {
-    let world = World::from_ron(era, scenario, seed).unwrap_or_else(|e| {
+fn trace(library: &Library, scenario: &str, seed: u64, every_min: u32) {
+    let world = load_world(library, scenario, seed).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);
     });

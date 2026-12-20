@@ -4,9 +4,49 @@
 //! human players' commands and call `step`. AI sides think on their own schedule.
 //! Every accepted command is logged with its tick, so seed + log is a full replay;
 //! the same log is what lockstep multiplayer will exchange.
+//!
+//! Battles come from War Packs: [`battles`] lists what a library offers and
+//! [`load_world`] builds one.
 
+use cw_pack::Library;
 use warbrain::{Commander, GeneralAi, Personality};
 use warsim::{Command, CommandError, Event, Phase, SideId, World};
+
+/// A battle a library offers: one scenario of one War Pack.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct BattleEntry {
+    /// The scenario's key, unique across the library.
+    pub id: String,
+    /// The pack that holds it.
+    pub pack: String,
+    /// From the pack's manifest: not balanced or finished yet.
+    pub experimental: bool,
+}
+
+/// Every scenario in every pack: finished battles first, then by id.
+pub fn battles(library: &Library) -> Vec<BattleEntry> {
+    let mut out: Vec<BattleEntry> = library
+        .manifests()
+        .flat_map(|m| {
+            let own = library.own(&m.id).map(|c| c.keys("scenarios")).unwrap_or_default();
+            own.into_iter().map(|id| BattleEntry { id, pack: m.id.clone(), experimental: m.experimental })
+        })
+        .collect();
+    out.sort_by(|a, b| a.experimental.cmp(&b.experimental).then_with(|| a.id.cmp(&b.id)));
+    out
+}
+
+/// The world for scenario `id`, from the pack that holds it merged over the
+/// packs it builds on.
+pub fn load_world(library: &Library, id: &str, seed: u64) -> Result<World, String> {
+    let pack = match library.defining("scenarios", id).as_slice() {
+        [] => return Err(format!("no pack has a scenario named {id}")),
+        [one] => one.to_string(),
+        many => return Err(format!("more than one pack has a scenario named {id}: {}", many.join(", "))),
+    };
+    let content = library.resolve(&pack).map_err(|e| e.to_string())?;
+    World::load(|s| content.section_ron(s), id, seed).map_err(|e| format!("{pack}: {e}"))
+}
 
 /// One accepted command, for replays.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -99,22 +139,37 @@ impl Game {
 mod tests {
     use super::*;
 
-    const ERA: &str = include_str!("../../../data/eras/napoleonic.ron");
-    const RIDGE: &str = include_str!("../../../data/scenarios/the_ridge.ron");
-    const ROMAN: &str = include_str!("../../../data/eras/roman.ron");
-    const BROOK: &str = include_str!("../../../data/scenarios/the_brook.ron");
+    const RIDGE: &str = "the_ridge";
+    const BROOK: &str = "the_brook";
 
-    fn ai_battle(seed: u64) -> Game {
-        ai_battle_in(ERA, RIDGE, seed)
+    fn library() -> Library {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+        Library::new(&cw_pack::read_dir(&root).unwrap()).unwrap()
     }
 
-    fn ai_battle_in(era: &str, scenario: &str, seed: u64) -> Game {
-        let world = World::from_ron(era, scenario, seed).unwrap();
+    fn ai_battle(seed: u64) -> Game {
+        ai_battle_in(RIDGE, seed)
+    }
+
+    fn ai_battle_in(scenario: &str, seed: u64) -> Game {
+        let world = load_world(&library(), scenario, seed).unwrap();
         let mut game = Game::new(world, &[SideId(0), SideId(1)], seed);
         while !game.is_over() && game.world.tick < 4 * 3600 {
             game.step();
         }
         game
+    }
+
+    #[test]
+    fn lists_the_battles_in_the_packs() {
+        let lib = library();
+        let list: Vec<(String, String, bool)> =
+            battles(&lib).into_iter().map(|b| (b.id, b.pack, b.experimental)).collect();
+        assert_eq!(
+            list,
+            [("the_brook".into(), "the_brook".into(), false), ("the_ridge".into(), "the_ridge".into(), true)]
+        );
+        assert!(load_world(&lib, "nowhere", 1).unwrap_err().contains("no pack has a scenario named nowhere"));
     }
 
     #[test]
@@ -129,10 +184,10 @@ mod tests {
 
     #[test]
     fn roman_battle_finishes_deterministically() {
-        let a = ai_battle_in(ROMAN, BROOK, 5);
+        let a = ai_battle_in(BROOK, 5);
         assert!(a.is_over(), "battle still running at tick {}", a.world.tick);
         assert_eq!(a.ai_rejections, 0);
-        let b = ai_battle_in(ROMAN, BROOK, 5);
+        let b = ai_battle_in(BROOK, 5);
         assert_eq!(a.world.checksum(), b.world.checksum());
     }
 
@@ -142,16 +197,16 @@ mod tests {
     /// change nothing.
     #[test]
     fn pinned_battles() {
-        let pinned: [(&str, &str, u64, u64); 6] = [
-            (ERA, RIDGE, 5, 0x6f66_b578_1629_ff98),
-            (ERA, RIDGE, 11, 0xe24d_62bf_25fa_9df7),
-            (ERA, RIDGE, 21, 0x34a8_4d48_9eb3_8d3b),
-            (ROMAN, BROOK, 5, 0xf9eb_ceef_1084_6a96),
-            (ROMAN, BROOK, 11, 0xac40_1016_2970_94a6),
-            (ROMAN, BROOK, 21, 0x9155_1776_23ad_08a7),
+        let pinned: [(&str, u64, u64); 6] = [
+            (RIDGE, 5, 0x6f66_b578_1629_ff98),
+            (RIDGE, 11, 0xe24d_62bf_25fa_9df7),
+            (RIDGE, 21, 0x34a8_4d48_9eb3_8d3b),
+            (BROOK, 5, 0xf9eb_ceef_1084_6a96),
+            (BROOK, 11, 0xac40_1016_2970_94a6),
+            (BROOK, 21, 0x9155_1776_23ad_08a7),
         ];
-        for (era, scenario, seed, checksum) in pinned {
-            let game = ai_battle_in(era, scenario, seed);
+        for (scenario, seed, checksum) in pinned {
+            let game = ai_battle_in(scenario, seed);
             assert_eq!(game.world.checksum(), checksum, "seed {seed}: got {:#018x}", game.world.checksum());
         }
     }
@@ -160,7 +215,7 @@ mod tests {
     fn replaying_the_log_reproduces_the_battle() {
         let original = ai_battle(21);
         // Replay with no AI at all: just the seed and the command log.
-        let world = World::from_ron(ERA, RIDGE, 21).unwrap();
+        let world = load_world(&library(), RIDGE, 21).unwrap();
         let mut replay = Game::with_commanders(world, Vec::new());
         let mut log = original.log().iter().peekable();
         loop {

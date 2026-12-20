@@ -28,6 +28,7 @@ name = "cw-cli"
 version = "0.1.0"
 dependencies = [
  "cw-game",
+ "cw-pack",
  "warsim",
 ]
 
@@ -36,6 +37,7 @@ name = "cw-game"
 version = "0.1.0"
 dependencies = [
  "cw-math",
+ "cw-pack",
  "serde",
  "warbrain",
  "warsim",
@@ -59,6 +61,7 @@ version = "0.1.0"
 dependencies = [
  "cw-game",
  "cw-math",
+ "cw-pack",
  "serde_json",
  "warsim",
  "wasm-bindgen",
@@ -264,6 +267,7 @@ name = "warsim"
 version = "0.1.0"
 dependencies = [
  "cw-math",
+ "cw-pack",
  "ron",
  "serde",
  "ts-rs",
