@@ -20,6 +20,8 @@ const SQUARES: &str = r#"(
         "guns_against_square": (when: (weapon: "cannon", target: "square"), lethality: 2.0),
         "horse_in_marsh": (when: (attacker: "mounted", attacker_terrain: "marsh"), speed: 0.5),
         "rain_on_powder": (when: (attack: Fire, conditions: "rain"), lethality: 0.5),
+        // A later pack can neutralise one of the Napoleonic pack's by its key.
+        "guns_against_dense": (lethality: 1.0),
     },
     scenarios: {
         "the_ridge": (conditions: ["rain"]),

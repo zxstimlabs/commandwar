@@ -22,10 +22,40 @@
         movement: (
             give_up_pursuit: ["foot"], // men on foot can't catch running men
         ),
+        cohesion: (
+            marching_disorder: 0.2,   // ranks open up on the march
+            forming_disorder: 0.5,    // and more while they re-form
+            reorder_per_min: 0.25,
+            disorder_fire: 0.5,
+            disorder_melee: 0.3,
+            disorder_shock: 0.4,
+            march_fatigue_per_min: 0.004,
+            run_fatigue_per_min: 0.04,
+            fight_fatigue_per_min: 0.03,
+            rest_per_min: 0.01,
+            fatigue_speed: 0.3,
+            fatigue_fight: 0.25,
+            surprise_shock: 0.12,     // a volley from behind the crest
+        ),
         command: (
             courier_speed: 6,    // a galloping aide-de-camp, m/s
             courier_delay: 20,   // writing and handing over the order
             general_sight: 2500, // with a telescope, from horseback
         ),
     ),
+
+    // Rules of the period, as data. Each multiplies a quantity when its
+    // conditions hold (engines/warcomputer/src/modifiers.rs).
+    modifiers: {
+        // Horses won't ride into a hedge of bayonets.
+        "horse_against_square": (when: (attacker: "mounted", target: "square", attack: Melee), power: 0.35),
+        "charge_against_square": (when: (attacker: "mounted", target: "square", attack: Charge), impact: 0.25),
+        // A square or a column is a dense target for round shot.
+        "guns_against_dense": (when: (weapon: "cannon", target_formation: ["square", "column"]), lethality: 1.5),
+        // Only the front ranks of a column can fire; a square fires one face at a time.
+        "column_fire": (when: (attack: Fire, attacker_formation: "column"), lethality: 0.35),
+        "square_fire": (when: (attack: Fire, attacker_formation: "square"), lethality: 0.5),
+        // A column hits harder with the bayonet than a thin line.
+        "column_shock": (when: (attack: Melee, attacker_formation: "column"), power: 1.2, shock: 1.2),
+    },
 )

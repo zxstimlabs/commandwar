@@ -30,6 +30,21 @@
         movement: (
             give_up_pursuit: ["foot"], // men on foot can't catch running men
         ),
+        cohesion: (
+            marching_disorder: 0.2,
+            forming_disorder: 0.4,
+            reorder_per_min: 0.3,
+            disorder_fire: 0.4,
+            disorder_melee: 0.35,     // a broken line is a crowd of men
+            disorder_shock: 0.2,      // drilled ranks close up quickly
+            march_fatigue_per_min: 0.004,
+            run_fatigue_per_min: 0.05,
+            fight_fatigue_per_min: 0.04, // hand-to-hand fighting is exhausting
+            rest_per_min: 0.012,
+            fatigue_speed: 0.3,
+            fatigue_fight: 0.3,
+            surprise_shock: 0.15,     // ambushes from the woods
+        ),
         command: (
             courier_speed: 5,    // a mounted messenger, m/s
             courier_delay: 15,   // a spoken order and a trumpet call
@@ -39,4 +54,13 @@
             army_breaks_below: 0.45, // ancient armies collapsed suddenly
         ),
     ),
+
+    // Rules of the period, as data (engines/warcomputer/src/modifiers.rs).
+    modifiers: {
+        // Shields locked overhead and in front: missiles glance off, but the men
+        // can neither throw nor fight well.
+        "testudo_against_missiles": (when: (attack: Fire, target_formation: "testudo"), lethality: 0.3),
+        "testudo_throws_little": (when: (attack: Fire, attacker_formation: "testudo"), lethality: 0.2),
+        "testudo_fights_badly": (when: (attack: Melee, attacker_formation: "testudo"), power: 0.6),
+    },
 )

@@ -137,7 +137,7 @@ fn same_seed_same_battle() {
 #[test]
 fn pinned_scripted_battle() {
     let w = run_scripted(7, 1500);
-    assert_eq!(w.checksum(), 0xc65f_f446_ec46_b0d0, "got {:#018x}", w.checksum());
+    assert_eq!(w.checksum(), 0x31f7_9189_4c89_bbca, "got {:#018x}", w.checksum());
 }
 
 #[test]

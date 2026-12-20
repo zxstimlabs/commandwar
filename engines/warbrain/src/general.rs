@@ -8,6 +8,11 @@ use crate::Commander;
 use crate::assess::{Sized, attack_score, guess_morale};
 use crate::role::{Role, role};
 
+/// Foot forms square when enemy horse comes this close, in metres...
+const SQUARE_ALARM: i64 = 800;
+/// ...and re-forms once no horse is within this distance.
+const SQUARE_RELEASE: i64 = 1200;
+
 /// Character traits that make one AI general play differently from another.
 #[derive(Clone, Debug)]
 pub struct Personality {
@@ -104,6 +109,32 @@ impl GeneralAi {
             let t = view.era.unit_type(u.kind);
             let my_role = role(t);
             let me = sized_own(u);
+
+            // Foot that knows a formation facing every way (a square) forms it when
+            // enemy horse comes close, stands fast in it, and returns to its first
+            // formation once the horse has gone.
+            if my_role == Role::Foot
+                && let Some(guard) = t.formation_ids.iter().copied().find(|&f| view.era.formation(f).all_round)
+            {
+                let horse_within = |d: i64| {
+                    known.iter().any(|(_, e)| {
+                        e.state != MoraleState::Routing
+                            && role(view.era.unit_type(e.kind)) == Role::Mounted
+                            && e.pos.distance(u.pos) < Fx::from_int(d)
+                    })
+                };
+                if u.formation == Some(guard) {
+                    if horse_within(SQUARE_RELEASE) {
+                        continue;
+                    }
+                    cmds.push(Command::Form { unit: u.id, formation: t.formation_ids[0] });
+                    continue;
+                }
+                if horse_within(SQUARE_ALARM) {
+                    cmds.push(Command::Form { unit: u.id, formation: guard });
+                    continue;
+                }
+            }
 
             // Pull wavering units back to the general to recover.
             if u.state == MoraleState::Wavering {
@@ -214,6 +245,7 @@ fn sized_own(u: &OwnUnit) -> Sized {
         men: u.men,
         morale: u.morale,
         state: u.state,
+        formation: u.formation,
         out_of_ammo: u.ammo.is_some_and(|a| a <= Fx::ZERO),
     }
 }
@@ -226,6 +258,7 @@ fn sized_enemy(e: &SeenEnemy) -> Sized {
         men: e.men,
         morale: guess_morale(e.state),
         state: e.state,
+        formation: e.formation,
         out_of_ammo: false,
     }
 }

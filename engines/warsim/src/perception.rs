@@ -60,6 +60,8 @@ pub struct Perception<'a> {
     pub enemy_zones: Vec<Rect>,
     pub own: Vec<OwnUnit>,
     pub enemies: Vec<SeenEnemy>,
+    /// The battle's weather, ground and light, for modifiers.
+    pub conditions: &'a [String],
     /// Enemy units that have left the battle. Common knowledge: everyone sees an
     /// army melt away.
     pub departed: Vec<UnitId>,
@@ -117,6 +119,7 @@ impl World {
             enemy_zones: self.sides.iter().filter(|o| o.id != side).map(|o| o.deploy_zone).collect(),
             own,
             enemies,
+            conditions: &self.conditions,
             departed: self.units.iter().filter(|u| u.side != side && !u.active()).map(|u| u.id).collect(),
         }
     }

@@ -20,6 +20,8 @@ pub struct Force<'a> {
     pub cover: Fx,
     pub armor: Fx,
     pub elevation: Fx,
+    /// Multiplies its fire's lethality, from modifiers (see `modifiers::effects`).
+    pub lethality: Fx,
 }
 
 /// Predicted course of a fight between A and B.
@@ -79,7 +81,8 @@ fn fire_per_min(shooter: &Force, target: &Force, range: Fx, rules: &Rules) -> (F
                 men: shooter.men,
                 range,
                 seconds: Fx::from_int(60),
-                effectiveness: crate::morale_state(shooter.morale, false, &rules.morale).effectiveness(&rules.morale),
+                effectiveness: crate::morale_state(shooter.morale, false, &rules.morale).effectiveness(&rules.morale)
+                    * shooter.lethality,
                 height_diff: shooter.elevation - target.elevation,
                 target_cover: target.cover,
                 target_armor: target.armor,
@@ -174,6 +177,7 @@ mod tests {
             cover: Fx::ZERO,
             armor: Fx::ZERO,
             elevation: Fx::ZERO,
+            lethality: Fx::ONE,
         }
     }
 
