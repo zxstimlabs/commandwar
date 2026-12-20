@@ -1,0 +1,15 @@
+[package]
+name = "warcomputer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cw-math = { version = "0.1.0", path = "../../crates/math" }
+serde = { version = "1.0.230", features = ["derive"] }
+ts-rs = { version = "12.0.1", optional = true }
+
+[features]
+# Export TypeScript types for the web front-end (cargo test --features ts).
+ts = ["dep:ts-rs", "cw-math/ts"]
