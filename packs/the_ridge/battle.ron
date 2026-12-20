@@ -24,13 +24,13 @@
                     Hill(center: (x: 3350, y: 1600), radius: 400, height: -12),
                 ],
                 ground: [
-                    (kind: Woods, shape: Circle(center: (x: 850, y: 1750), radius: 300)),
-                    (kind: Woods, shape: Circle(center: (x: 1150, y: 1980), radius: 200)),
-                    (kind: Woods, shape: Polygon(points: [
+                    (kind: "woods", shape: Circle(center: (x: 850, y: 1750), radius: 300)),
+                    (kind: "woods", shape: Circle(center: (x: 1150, y: 1980), radius: 200)),
+                    (kind: "woods", shape: Polygon(points: [
                         (x: 3150, y: 330), (x: 3620, y: 280), (x: 3720, y: 700), (x: 3260, y: 760),
                     ])),
-                    (kind: Town, shape: Rect(min: (x: 1980, y: 1600), max: (x: 2220, y: 1760))),
-                    (kind: Marsh, shape: Circle(center: (x: 3350, y: 1600), radius: 220)),
+                    (kind: "town", shape: Rect(min: (x: 1980, y: 1600), max: (x: 2220, y: 1760))),
+                    (kind: "marsh", shape: Circle(center: (x: 3350, y: 1600), radius: 220)),
                 ],
             ),
 

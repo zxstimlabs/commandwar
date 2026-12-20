@@ -4,7 +4,7 @@
 //! own generator.
 
 use cw_math::{Fx, Vec2};
-use warcomputer::movement::{climb_factor, rout_speed};
+use warcomputer::movement::{climb_factor, gives_up_pursuit, rout_speed};
 use warcomputer::outcome::{army_holds, points_winner, shattered};
 use warcomputer::{
     Aspect, ChargeInput, Combatant, FireInput, MoraleState, RecoveryInput, ShockInput, casualty_shock, charge_shock,
@@ -12,7 +12,6 @@ use warcomputer::{
     split_pursuit,
 };
 
-use crate::data::UnitClass;
 use crate::event::{EndReason, Event};
 use crate::world::{Gone, Order, Phase, SPOT_EVERY, SideId, TARGET_HEIGHT, TICK_SECS, UnitId, World};
 
@@ -683,12 +682,11 @@ impl World {
             let target_gone = match u.order {
                 Order::Attack { target } => {
                     let e = &self.units[target.index()];
-                    let infantry = self.era.unit_type(u.kind).class == UnitClass::Infantry;
+                    let tags = self.era.unit_type(u.kind).tags();
                     // Formed infantry can't catch running men; it halts rather than chase.
                     !e.active()
-                        || (infantry
-                            && e.state == MoraleState::Routing
-                            && u.pos.distance(e.pos) > self.era.rules.movement.give_up_distance)
+                        || (e.state == MoraleState::Routing
+                            && gives_up_pursuit(tags, u.pos.distance(e.pos), &self.era.rules.movement))
                 }
                 _ => false,
             };

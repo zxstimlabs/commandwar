@@ -192,9 +192,7 @@ impl World {
 
     pub fn new(era: Era, scenario: Scenario, seed: u64) -> World {
         let mut map = scenario.map;
-        for (i, t) in era.terrain.iter().enumerate() {
-            map.obstruction[i] = t.obstruction;
-        }
+        map.obstruction = era.terrain.iter().map(|t| t.obstruction).collect();
         let def = scenario.def;
         let mut sides = Vec::new();
         let mut units = Vec::new();

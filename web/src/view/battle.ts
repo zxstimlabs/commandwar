@@ -122,12 +122,13 @@ class UnitSprite {
     const s = { width: 1, color: 0xf4f1e8, pixelLine: true, alpha: routing ? 0.5 : 0.95 };
     const sx = Math.min(w, d * 2.2) / 2;
     const sy = d / 2 - 1;
-    if (this.info.class === "Infantry") {
-      g.moveTo(-sx, -sy + 3).lineTo(sx, sy).moveTo(-sx, sy).lineTo(sx, -sy + 3).stroke(s);
-    } else if (this.info.class === "Cavalry") {
+    // NATO-style symbols chosen by the block's tags, until War Packs bring their own art.
+    if (this.info.tags.includes("artillery")) {
+      g.circle(0, 2, Math.min(d, w) * 0.22).fill({ color: 0xf4f1e8, alpha: routing ? 0.5 : 0.95 });
+    } else if (this.info.tags.includes("mounted")) {
       g.moveTo(-sx, sy).lineTo(sx, -sy + 3).stroke(s);
     } else {
-      g.circle(0, 2, Math.min(d, w) * 0.22).fill({ color: 0xf4f1e8, alpha: routing ? 0.5 : 0.95 });
+      g.moveTo(-sx, -sy + 3).lineTo(sx, sy).moveTo(-sx, sy).lineTo(sx, -sy + 3).stroke(s);
     }
 
     // Morale bar under the label (own units only).
@@ -404,7 +405,7 @@ export class BattleView {
       if (curr.get(t, "visible") === 0 && !s.ended) continue;
       const a = pos(i);
       const b = pos(t);
-      const art = this.info.units[i].class === "Artillery";
+      const art = this.info.units[i].tags.includes("artillery");
       f.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({
         width: (art ? 2 : 1) * px,
         color: art ? 0xff9a1f : lighten(this.colors[curr.get(i, "side")], 0.35),

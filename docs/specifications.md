@@ -138,8 +138,9 @@ Everything an era names comes from War Packs:
 - **Damage categories** such as soft, hard and air, so a weapon can be deadly to
   one kind of target and useless against another. A block is made of elements
   (men, guns, vehicles), each with a crew.
-- **Morale states**, as a table of thresholds and effects: how well a block
-  fights, and whether it will advance.
+- **Morale states**: WarSim knows four behaviours (steady, shaken, wavering,
+  routing). War Packs set the thresholds between them and how well a block fights
+  in each.
 - **Links** and **observers** (section 7).
 - Every constant the rules use, with today's value as the default.
 
@@ -616,6 +617,9 @@ Every step keeps the build and tests green, and lands in its own commits.
 - **WarBrain and the campaign map:** WarBrain depends on WarSim's types. If it is
   to command on a future campaign map too, the shared vocabulary (ids, commands,
   pictures) moves into a small crate of its own.
+- **More morale states:** should a War Pack be able to add states beyond the
+  four behaviours, such as pinned under fire? Each new behaviour needs code in
+  WarSim and WarBrain, so a pack could only add states that reuse one.
 - **Multiplayer:** how two humans share the clock, and what refusing battle
   means.
 - **The campaign map:** a future campaign layer writes the briefing (an army

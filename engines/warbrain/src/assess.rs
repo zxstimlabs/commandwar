@@ -4,7 +4,9 @@
 use cw_math::{Fx, Vec2};
 use warcomputer::odds::{self, Force};
 use warcomputer::{Aspect, MoraleState};
-use warsim::{Perception, UnitClass, UnitTypeId};
+use warsim::{Perception, UnitTypeId};
+
+use crate::role::{Role, role};
 
 /// What the AI knows about a unit, own or enemy, for weighing a fight.
 #[derive(Clone, Copy, Debug)]
@@ -75,12 +77,12 @@ pub fn attack_score(view: &Perception, me: &Sized, enemy: &Sized) -> Fx {
         MoraleState::Routing => Fx::from_int(3),
     };
     // Guns are prized targets for cavalry; formed infantry is not.
-    let enemy_class = view.era.unit_type(enemy.kind).class;
-    if t.class == UnitClass::Cavalry {
-        if enemy_class == UnitClass::Artillery {
+    let enemy_role = role(view.era.unit_type(enemy.kind));
+    if role(t) == Role::Mounted {
+        if enemy_role == Role::Guns {
             score *= Fx::from_int(2);
         }
-        if enemy_class == UnitClass::Infantry && enemy.state == MoraleState::Steady {
+        if enemy_role == Role::Foot && enemy.state == MoraleState::Steady {
             score *= Fx::ratio(6, 10);
         }
     }

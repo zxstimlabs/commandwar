@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use cw_math::{Fx, Vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::data::{LoadError, Rect, TerrainKind};
+use crate::data::{LoadError, Rect, TerrainId};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Shape {
@@ -43,8 +43,10 @@ impl Shape {
 
 /// A patch of ground cover. Later entries overwrite earlier ones.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Ground {
-    pub kind: TerrainKind,
+    /// A key of the `terrain` section.
+    pub kind: String,
     pub shape: Shape,
 }
 
@@ -89,11 +91,16 @@ impl Relief {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MapDef {
     pub width: Fx,
     pub height: Fx,
     /// Grid resolution in metres for ground cover and elevation.
     pub cell: Fx,
+    /// The ground wherever `ground` doesn't say otherwise: a key of the `terrain`
+    /// section, `"open"` when left out.
+    #[serde(default = "open")]
+    pub base_ground: String,
     #[serde(default)]
     pub base_elevation: Fx,
     #[serde(default)]
@@ -110,15 +117,18 @@ pub struct Map {
     pub cols: u32,
     pub rows: u32,
     /// Ground cover per cell, row-major (`cols * rows`).
-    pub terrain: Vec<TerrainKind>,
+    pub terrain: Vec<TerrainId>,
+    /// The ground wherever nothing else was laid.
+    pub base_ground: TerrainId,
     /// Elevation in metres at grid corners, row-major (`(cols + 1) * (rows + 1)`).
     pub heights: Vec<Fx>,
-    /// Sight-blocking height per terrain kind; set from the era.
-    pub obstruction: [Fx; TerrainKind::ALL.len()],
+    /// Sight-blocking height per terrain kind, by `TerrainId`; set from the era.
+    pub obstruction: Vec<Fx>,
 }
 
 impl Map {
-    pub fn build(def: &MapDef) -> Result<Map, LoadError> {
+    /// Builds the grids. `terrain` finds the id of a `terrain` key.
+    pub fn build(def: &MapDef, terrain: impl Fn(&str) -> Option<TerrainId>) -> Result<Map, LoadError> {
         if def.width <= Fx::ZERO || def.height <= Fx::ZERO || def.cell < Fx::from_int(5) {
             return Err(LoadError("map: width and height must be positive and cell at least 5 m".into()));
         }
@@ -131,6 +141,10 @@ impl Map {
             return Err(LoadError("map: too many cells; use a larger cell size".into()));
         }
         let (cols, rows) = (cols as u32, rows as u32);
+        let kind = |key: &str| terrain(key).ok_or_else(|| LoadError(format!("map: unknown terrain {key}")));
+        let base_ground = kind(&def.base_ground)?;
+        let ground: Vec<(TerrainId, &Shape)> =
+            def.ground.iter().map(|g| Ok((kind(&g.kind)?, &g.shape))).collect::<Result<_, LoadError>>()?;
 
         let mut heights = Vec::with_capacity(((cols + 1) * (rows + 1)) as usize);
         for j in 0..=rows {
@@ -145,7 +159,7 @@ impl Map {
         for j in 0..rows {
             for i in 0..cols {
                 let p = Vec2::new(def.cell * i64::from(i) + def.cell / 2, def.cell * i64::from(j) + def.cell / 2);
-                let kind = def.ground.iter().rev().find(|g| g.shape.contains(p)).map_or(TerrainKind::Open, |g| g.kind);
+                let kind = ground.iter().rev().find(|g| g.1.contains(p)).map_or(base_ground, |g| g.0);
                 terrain.push(kind);
             }
         }
@@ -157,8 +171,9 @@ impl Map {
             cols,
             rows,
             terrain,
+            base_ground,
             heights,
-            obstruction: [Fx::ZERO; TerrainKind::ALL.len()],
+            obstruction: Vec::new(),
         })
     }
 
@@ -176,13 +191,13 @@ impl Map {
         (c(p.x, self.cols), c(p.y, self.rows))
     }
 
-    pub fn terrain_at(&self, p: Vec2) -> TerrainKind {
+    pub fn terrain_at(&self, p: Vec2) -> TerrainId {
         let (i, j) = self.cell_of(p);
         self.terrain[(j * self.cols + i) as usize]
     }
 
     pub fn obstruction_at(&self, p: Vec2) -> Fx {
-        self.obstruction[self.terrain_at(p).index()]
+        self.obstruction.get(self.terrain_at(p).index()).copied().unwrap_or_default()
     }
 
     /// Ground elevation at `p`, interpolated between grid corners.
@@ -266,6 +281,10 @@ impl Map {
     }
 }
 
+fn open() -> String {
+    "open".into()
+}
+
 fn ray_directions() -> &'static [Vec2] {
     static DIRS: OnceLock<Vec<Vec2>> = OnceLock::new();
     DIRS.get_or_init(|| {
@@ -289,6 +308,7 @@ mod tests {
             width: Fx::from_int(2000),
             height: Fx::from_int(2000),
             cell: Fx::from_int(50),
+            base_ground: "open".into(),
             base_elevation: Fx::ZERO,
             relief: vec![Relief::Ridge {
                 from: Vec2::from_int(0, 1000),
@@ -297,12 +317,13 @@ mod tests {
                 height: Fx::from_int(30),
             }],
             ground: vec![Ground {
-                kind: TerrainKind::Woods,
+                kind: "woods".into(),
                 shape: Shape::Circle { center: Vec2::from_int(1000, 400), radius: Fx::from_int(150) },
             }],
         };
-        let mut map = Map::build(&def).unwrap();
-        map.obstruction[TerrainKind::Woods.index()] = Fx::from_int(15);
+        let mut map =
+            Map::build(&def, |k| ["open", "woods"].iter().position(|&o| o == k).map(|i| TerrainId(i as u8))).unwrap();
+        map.obstruction = vec![Fx::ZERO, Fx::from_int(15)];
         map
     }
 
@@ -313,8 +334,8 @@ mod tests {
         assert_eq!(m.height_at(Vec2::from_int(500, 1000)), Fx::from_int(30));
         assert_eq!(m.height_at(Vec2::from_int(500, 1300)), Fx::ZERO);
         assert!(m.height_at(Vec2::from_int(500, 1100)) > Fx::from_int(20));
-        assert_eq!(m.terrain_at(Vec2::from_int(1000, 400)), TerrainKind::Woods);
-        assert_eq!(m.terrain_at(Vec2::from_int(100, 100)), TerrainKind::Open);
+        assert_eq!(m.terrain_at(Vec2::from_int(1000, 400)), TerrainId(1));
+        assert_eq!(m.terrain_at(Vec2::from_int(100, 100)), TerrainId(0));
     }
 
     #[test]

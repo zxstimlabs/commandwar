@@ -1,9 +1,9 @@
-//! # WarBrain: the AI engine, the opponent general
+//! # WarBrain: the commanders
 //!
-//! One of the game's two engines (the other is WarComputer, the combat engine in
-//! `engines/warcomputer`). It plays a side the way a human would: it reads that side's
-//! `Perception` (its own army plus only the enemies it can see), and returns the
-//! same `Command`s a player can give. Orders still ride out by courier, so the AI
+//! One of the game's three engines, beside WarComputer (the rules) and WarSim (the
+//! battle). Today it is the opponent general. It plays a side the way a human
+//! would: it reads that side's `Perception` (its own army plus only the enemies it
+//! can see), and returns the same `Command`s a player can give. Orders still ride out by courier, so the AI
 //! is bound by the same delays and fog of war.
 //!
 //! It weighs fights with WarComputer's `odds`, so its judgement matches the
@@ -15,9 +15,11 @@
 
 mod assess;
 mod general;
+mod role;
 
 pub use assess::{Sized, attack_score};
 pub use general::{GeneralAi, Personality};
+pub use role::{Role, role};
 
 use warsim::{Command, Perception};
 

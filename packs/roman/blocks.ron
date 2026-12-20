@@ -55,39 +55,39 @@
     blocks: {
         // --- Rome -----------------------------------------------------------
         "legionary_cohort": (
-            name: "Legionary cohort", class: Infantry, men: 480,
+            name: "Legionary cohort", tags: ["foot"], men: 480,
             speed: 1.0, charge_speed: 2.5, charge_distance: 50,
             weapon: "pilum", melee: 1.6, charge_impact: 0.1, pursuit: 0.6,
             morale: 0.8, discipline: 0.8, armor: 0.35,
             sight: 1200, density: 1.0, frontage: 100, depth: 20, turn_secs: 25,
         ),
         "veteran_cohort": (
-            name: "Veteran cohort", class: Infantry, men: 400,
+            name: "Veteran cohort", tags: ["foot"], men: 400,
             speed: 1.0, charge_speed: 2.5, charge_distance: 50,
             weapon: "pilum", melee: 1.8, charge_impact: 0.12, pursuit: 0.6,
             morale: 0.9, discipline: 0.9, armor: 0.4,
             sight: 1200, density: 1.0, frontage: 90, depth: 20, turn_secs: 20,
         ),
         "velites": (
-            name: "Velites", class: Infantry, men: 300,
+            name: "Velites", tags: ["foot"], men: 300,
             speed: 1.4, weapon: "light_javelins", engage_range: 55,
             melee: 0.6, morale: 0.6, discipline: 0.4, armor: 0.1,
             sight: 1400, density: 0.5, frontage: 150, depth: 30, turn_secs: 10,
         ),
         "archers": (
-            name: "Auxiliary archers", class: Infantry, men: 300,
+            name: "Auxiliary archers", tags: ["foot"], men: 300,
             speed: 1.2, weapon: "bow", engage_range: 140,
             melee: 0.4, morale: 0.6, discipline: 0.5, armor: 0.05,
             sight: 1400, density: 0.6, frontage: 120, depth: 20, turn_secs: 15, setup_secs: 5,
         ),
         "slingers": (
-            name: "Balearic slingers", class: Infantry, men: 250,
+            name: "Balearic slingers", tags: ["foot"], men: 250,
             speed: 1.3, weapon: "sling", engage_range: 110,
             melee: 0.4, morale: 0.6, discipline: 0.5, armor: 0.0,
             sight: 1400, density: 0.5, frontage: 120, depth: 20, turn_secs: 12, setup_secs: 3,
         ),
         "equites": (
-            name: "Roman cavalry", class: Cavalry, men: 300,
+            name: "Roman cavalry", tags: ["mounted"], men: 300,
             speed: 3, charge_speed: 6,
             melee: 1.3, charge_impact: 0.18, pursuit: 2.5,
             morale: 0.75, discipline: 0.6, armor: 0.2,
@@ -96,27 +96,27 @@
 
         // --- Gaul -----------------------------------------------------------
         "warband": (
-            name: "Gallic warband", class: Infantry, men: 800,
+            name: "Gallic warband", tags: ["foot"], men: 800,
             speed: 1.1, charge_speed: 3.0, charge_distance: 60,
             weapon: "javelin", melee: 1.4, charge_impact: 0.16, pursuit: 1.0,
             morale: 0.7, discipline: 0.25, armor: 0.1,
             sight: 1200, density: 1.2, frontage: 140, depth: 30, turn_secs: 30,
         ),
         "nobles": (
-            name: "Gallic nobles", class: Infantry, men: 300,
+            name: "Gallic nobles", tags: ["foot"], men: 300,
             speed: 1.1, charge_speed: 3.0, charge_distance: 60,
             weapon: "javelin", melee: 1.9, charge_impact: 0.2, pursuit: 1.0,
             morale: 0.85, discipline: 0.5, armor: 0.3,
             sight: 1200, density: 1.0, frontage: 80, depth: 20, turn_secs: 20,
         ),
         "gallic_skirmishers": (
-            name: "Gallic skirmishers", class: Infantry, men: 300,
+            name: "Gallic skirmishers", tags: ["foot"], men: 300,
             speed: 1.4, weapon: "light_javelins", engage_range: 55,
             melee: 0.6, morale: 0.6, discipline: 0.3, armor: 0.05,
             sight: 1400, density: 0.5, frontage: 150, depth: 30, turn_secs: 10,
         ),
         "gallic_cavalry": (
-            name: "Gallic cavalry", class: Cavalry, men: 400,
+            name: "Gallic cavalry", tags: ["mounted"], men: 400,
             speed: 3, charge_speed: 6.5,
             melee: 1.5, charge_impact: 0.2, pursuit: 2.5,
             morale: 0.75, discipline: 0.4, armor: 0.2,

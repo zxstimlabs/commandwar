@@ -33,36 +33,24 @@ pub(crate) fn parse_ron<T: serde::de::DeserializeOwned>(what: &str, src: &str) -
         .map_err(|e| LoadError(format!("{what}: {e}")))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub enum UnitClass {
-    Infantry,
-    Cavalry,
-    Artillery,
-}
+/// A kind of ground, by its place in `Era::terrain`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TerrainId(pub u8);
 
-/// Ground cover. The effect of each kind is defined per era.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Default)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
-pub enum TerrainKind {
-    #[default]
-    Open,
-    Woods,
-    Town,
-    Marsh,
-}
-
-impl TerrainKind {
-    pub const ALL: [TerrainKind; 4] = [TerrainKind::Open, TerrainKind::Woods, TerrainKind::Town, TerrainKind::Marsh];
-
+impl TerrainId {
     pub fn index(self) -> usize {
-        self as usize
+        self.0 as usize
     }
 }
 
+/// A kind of ground, from the `terrain` section. Packs name their own kinds.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TerrainDef {
+    /// What players read; the key when left out.
+    #[serde(default)]
+    pub name: String,
     /// Movement speed multiplier.
     pub move_mult: Fx,
     /// Protection from fire, 0..1.
@@ -81,7 +69,10 @@ pub struct TerrainDef {
 #[serde(deny_unknown_fields)]
 pub struct UnitTypeDef {
     pub name: String,
-    pub class: UnitClass,
+    /// What kind of troops these are, in the pack's own words: `foot`, `mounted`,
+    /// `artillery`... Rules and the AI refer to tags, never to type names.
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub men: u32,
     /// Marching speed in m/s.
     pub speed: Fx,
@@ -136,6 +127,14 @@ impl UnitTypeDef {
     pub fn charge_distance(&self) -> Fx {
         self.charge_distance.unwrap_or_default()
     }
+
+    pub fn has_tag(&self, tag: &str) -> bool {
+        self.tags.iter().any(|t| t == tag)
+    }
+
+    pub fn tags(&self) -> impl Iterator<Item = &str> {
+        self.tags.iter().map(String::as_str)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -159,6 +158,20 @@ impl std::ops::Deref for UnitType {
     }
 }
 
+/// A kind of ground with its key.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Terrain {
+    pub key: String,
+    pub def: TerrainDef,
+}
+
+impl std::ops::Deref for Terrain {
+    type Target = TerrainDef;
+    fn deref(&self) -> &TerrainDef {
+        &self.def
+    }
+}
+
 /// The rules, weapons, block types and terrain a battle is fought with, validated
 /// and ready for the simulation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -167,8 +180,8 @@ pub struct Era {
     pub rules: Rules,
     pub weapons: Vec<WeaponProfile>,
     pub unit_types: Vec<UnitType>,
-    /// Indexed by `TerrainKind::index()`.
-    pub terrain: Vec<TerrainDef>,
+    /// Indexed by `TerrainId`, in key order.
+    pub terrain: Vec<Terrain>,
 }
 
 impl Era {
@@ -192,7 +205,7 @@ impl Era {
         rules: Rules,
         weapons: BTreeMap<String, WeaponProfile>,
         blocks: BTreeMap<String, UnitTypeDef>,
-        terrain: BTreeMap<TerrainKind, TerrainDef>,
+        terrain: BTreeMap<String, TerrainDef>,
     ) -> Result<Era, LoadError> {
         let weapon_keys: Vec<&String> = weapons.keys().collect();
         for (key, w) in &weapons {
@@ -225,12 +238,22 @@ impl Era {
             def.charge_distance.get_or_insert(rules.combat.charge_distance);
             unit_types.push(UnitType { key: key.clone(), def, weapon });
         }
+        if terrain.len() > usize::from(u8::MAX) {
+            return err("terrain: at most 255 kinds");
+        }
         let mut kinds = Vec::new();
-        for kind in TerrainKind::ALL {
-            match terrain.get(&kind) {
-                Some(t) => kinds.push(t.clone()),
-                None => return err(format!("terrain {kind:?} is not defined")),
+        for (key, t) in terrain {
+            let unit = |v: Fx| v >= Fx::ZERO && v <= Fx::ONE;
+            if t.move_mult < Fx::ZERO || !unit(t.cover) || !unit(t.conceal) || t.obstruction < Fx::ZERO {
+                return err(format!(
+                    "terrain {key}: move_mult and obstruction can't be negative; cover and conceal must be in 0..1"
+                ));
             }
+            let mut def = t;
+            if def.name.is_empty() {
+                def.name.clone_from(&key);
+            }
+            kinds.push(Terrain { key, def });
         }
         Ok(Era { rules, weapons: weapons.into_values().collect(), unit_types, terrain: kinds })
     }
@@ -247,8 +270,12 @@ impl Era {
         &self.weapons[id.0 as usize]
     }
 
-    pub fn terrain(&self, kind: TerrainKind) -> &TerrainDef {
-        &self.terrain[kind.index()]
+    pub fn terrain(&self, id: TerrainId) -> &Terrain {
+        &self.terrain[id.index()]
+    }
+
+    pub fn terrain_id(&self, key: &str) -> Option<TerrainId> {
+        self.terrain.iter().position(|t| t.key == key).map(|i| TerrainId(i as u8))
     }
 }
 
@@ -332,7 +359,7 @@ impl Scenario {
         if def.sides.len() < 2 || def.sides.len() > 8 {
             return err("a scenario needs 2 to 8 sides");
         }
-        let map = Map::build(&def.map)?;
+        let map = Map::build(&def.map, |key| era.terrain_id(key))?;
         let bounds = map.bounds();
         for side in &def.sides {
             if !bounds.contains(side.general) {

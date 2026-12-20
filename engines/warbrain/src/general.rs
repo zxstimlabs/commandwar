@@ -2,10 +2,11 @@ use std::collections::BTreeMap;
 
 use cw_math::{Fx, Rng, Vec2};
 use warcomputer::MoraleState;
-use warsim::{Command, Order, OwnUnit, Perception, Phase, SeenEnemy, UnitClass, UnitId};
+use warsim::{Command, Order, OwnUnit, Perception, Phase, SeenEnemy, UnitId};
 
 use crate::Commander;
 use crate::assess::{Sized, attack_score, guess_morale};
+use crate::role::{Role, role};
 
 /// Character traits that make one AI general play differently from another.
 #[derive(Clone, Debug)]
@@ -58,7 +59,7 @@ impl GeneralAi {
         let mut cmds = Vec::new();
         let toward_enemy = direction_to_enemy(view);
         let mut taken: Vec<Vec2> = Vec::new();
-        for u in view.own.iter().filter(|u| view.era.unit_type(u.kind).class == UnitClass::Artillery) {
+        for u in view.own.iter().filter(|u| role(view.era.unit_type(u.kind)) == Role::Guns) {
             if let Some(pos) = best_gun_position(view, u.pos, &taken) {
                 taken.push(pos);
                 cmds.push(Command::Deploy { unit: u.id, pos, facing: Some(toward_enemy) });
@@ -101,6 +102,7 @@ impl GeneralAi {
                 continue;
             }
             let t = view.era.unit_type(u.kind);
+            let my_role = role(t);
             let me = sized_own(u);
 
             // Pull wavering units back to the general to recover.
@@ -126,18 +128,18 @@ impl GeneralAi {
 
             // Keep a valid attack going rather than dithering between targets.
             // Infantry can't catch routing men, so it doesn't try.
-            let worth_chasing = |e: &Sized| t.class != UnitClass::Infantry || e.state != MoraleState::Routing;
+            let worth_chasing = |e: &Sized| my_role != Role::Foot || e.state != MoraleState::Routing;
             if let Order::Attack { target } = u.order
                 && known.iter().any(|(id, e)| *id == target && worth_chasing(e))
             {
                 continue;
             }
 
-            let reach = match t.class {
-                UnitClass::Cavalry => Fx::from_int(1400),
-                UnitClass::Artillery => Fx::from_int(1600),
-                UnitClass::Infantry if attacking => Fx::from_int(3000),
-                UnitClass::Infantry => Fx::from_int(450),
+            let reach = match my_role {
+                Role::Mounted => Fx::from_int(1400),
+                Role::Guns => Fx::from_int(1600),
+                Role::Foot if attacking => Fx::from_int(3000),
+                Role::Foot => Fx::from_int(450),
             };
             let best = known
                 .iter()
@@ -149,8 +151,8 @@ impl GeneralAi {
                 })
                 .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)));
 
-            let threshold = match t.class {
-                UnitClass::Cavalry => Fx::ratio(13, 10) - aggression / 2,
+            let threshold = match my_role {
+                Role::Mounted => Fx::ratio(13, 10) - aggression / 2,
                 _ => Fx::ratio(7, 10) - aggression / 2,
             };
             match best {
@@ -158,7 +160,7 @@ impl GeneralAi {
                     *targeted.entry(id).or_default() += 1;
                     cmds.push(order(u.id, Order::Attack { target: id }));
                 }
-                _ if attacking && t.class != UnitClass::Cavalry => {
+                _ if attacking && my_role != Role::Mounted => {
                     // Nothing worth hitting in reach: advance to find the enemy.
                     let goal = advance_point(view, u);
                     let already = matches!(u.order, Order::Move { to } if to.distance(goal) < Fx::from_int(150));
@@ -264,7 +266,7 @@ fn best_gun_position(view: &Perception, current: Vec2, taken: &[Vec2]) -> Option
             if taken.iter().any(|t| t.distance(p) < Fx::from_int(150)) {
                 continue;
             }
-            if view.map.terrain_at(p) != warsim::TerrainKind::Open {
+            if view.map.terrain_at(p) != view.map.base_ground {
                 continue;
             }
             // Height, plus a clear line of fire 800 m towards the enemy.

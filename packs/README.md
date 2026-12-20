@@ -36,8 +36,8 @@ Each content file is a RON struct whose fields are **sections**:
 | --- | --- | --- |
 | `rules` | WarComputer | Every number the rules use: combat, morale, movement, command, outcome |
 | `weapons` | WarSim, WarComputer | Weapons by key: rate of fire, lethality by range, ammunition |
-| `blocks` | WarSim | Block types by key: men, speed, weapon, melee, morale, size |
-| `terrain` | WarSim | Ground by kind: speed, cover, sight blocked, concealment |
+| `blocks` | WarSim | Block types by key: tags, men, speed, weapon, melee, morale, size |
+| `terrain` | WarSim | Ground by key: name, speed, cover, sight blocked, concealment |
 | `scenarios` | WarSim | Battles by id: map, sides, armies |
 | `art` | Front-ends only | How the battle is presented, such as `menu_map: "papyrus"` |
 
@@ -47,6 +47,17 @@ lists only what its era changes. Battles can be fought with no `rules` section.
 
 The existing packs are the best guide to the fields. Numbers are in metres,
 seconds and men; morale and modifiers are fractions (0.25 = 25 %).
+
+## Naming things
+
+A pack names its own things; the engines know no era's words.
+
+- **Tags** say what kind of troops a block type is: `tags: ["mounted"]`. Rules
+  refer to tags, never to type names. Today's packs use `foot`, `mounted` and
+  `artillery`; until doctrine comes from packs, WarBrain reads `mounted` and
+  `artillery`, and the battle page picks a symbol from them.
+- **Terrain** is keyed by name (`"woods"`), with a `name` players read. A map
+  lays ground by those keys, over its `base_ground` (`"open"` when left out).
 
 ## Building on another pack
 

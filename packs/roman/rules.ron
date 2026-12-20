@@ -27,6 +27,9 @@
             rout_contagion: 0.1,
             rout_cap_loss: 0.2,
         ),
+        movement: (
+            give_up_pursuit: ["foot"], // men on foot can't catch running men
+        ),
         command: (
             courier_speed: 5,    // a mounted messenger, m/s
             courier_delay: 15,   // a spoken order and a trumpet call

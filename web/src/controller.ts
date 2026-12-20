@@ -7,7 +7,7 @@ import type { Phase } from "./generated/Phase";
 import type { Frame, FromWorker, SideSummary, ToWorker } from "./protocol";
 import { Hud, type LogTone } from "./hud";
 import { BattleView, type Courier, UnitTable } from "./view/battle";
-import { terrainAt } from "./view/terrain";
+import { terrainName } from "./view/terrain";
 
 /** Battle seconds per real second for each speed setting. */
 export const SPEEDS = [5, 10, 20, 40];
@@ -208,7 +208,7 @@ export class Controller {
         courier: courier ? mmss(courier.eta) : null,
         firing: t.get(i, "fire") >= 0 ? this.name(t.get(i, "fire")) : null,
         melee: t.get(i, "melee") >= 0,
-        terrain: terrainAt(this.info.map, x, y),
+        terrain: terrainName(this.info.map, x, y),
         elevation: t.get(i, "elev"),
         routed: t.get(i, "routed"),
         weapon: u.weapon,
@@ -350,7 +350,7 @@ export class Controller {
     if (p.x >= 0 && p.y >= 0 && p.x <= this.info.map.width && p.y <= this.info.map.height) {
       const g = this.ownGeneral();
       this.hud.cursor(
-        `${terrainAt(this.info.map, p.x, p.y)} · elevation ${this.view.heights.at(p.x, p.y).toFixed(0)} m · ${(Math.hypot(p.x - g.x, p.y - g.y) / 1000).toFixed(2)} km from your general`,
+        `${terrainName(this.info.map, p.x, p.y)} · elevation ${this.view.heights.at(p.x, p.y).toFixed(0)} m · ${(Math.hypot(p.x - g.x, p.y - g.y) / 1000).toFixed(2)} km from your general`,
       );
     }
     if (this.draggingGeneral) {

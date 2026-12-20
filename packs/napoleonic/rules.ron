@@ -19,6 +19,9 @@
             rally_above: 0.5,
             loss_shock: 0.025,
         ),
+        movement: (
+            give_up_pursuit: ["foot"], // men on foot can't catch running men
+        ),
         command: (
             courier_speed: 6,    // a galloping aide-de-camp, m/s
             courier_delay: 20,   // writing and handing over the order

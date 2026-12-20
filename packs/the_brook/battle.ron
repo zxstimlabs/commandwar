@@ -29,17 +29,17 @@
                     Hill(center: (x: 750, y: 1150), radius: 280, height: 11),
                 ],
                 ground: [
-                    (kind: Woods, shape: Polygon(points: [
+                    (kind: "woods", shape: Polygon(points: [
                         (x: 80, y: 880), (x: 520, y: 830), (x: 640, y: 1500), (x: 120, y: 1640),
                     ])),
-                    (kind: Woods, shape: Circle(center: (x: 2900, y: 320), radius: 240)),
-                    (kind: Marsh, shape: Polygon(points: [
+                    (kind: "woods", shape: Circle(center: (x: 2900, y: 320), radius: 240)),
+                    (kind: "marsh", shape: Polygon(points: [
                         (x: 2250, y: 1310), (x: 3150, y: 1260), (x: 3150, y: 1470), (x: 2300, y: 1450),
                     ])),
                     // The oppidum's walls and huts.
-                    (kind: Town, shape: Rect(min: (x: 1450, y: 110), max: (x: 1760, y: 290))),
+                    (kind: "town", shape: Rect(min: (x: 1450, y: 110), max: (x: 1760, y: 290))),
                     // A farmstead in the valley.
-                    (kind: Town, shape: Rect(min: (x: 1180, y: 1330), max: (x: 1280, y: 1410))),
+                    (kind: "town", shape: Rect(min: (x: 1180, y: 1330), max: (x: 1280, y: 1410))),
                 ],
             ),
 

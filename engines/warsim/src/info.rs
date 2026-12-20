@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use crate::data::{Rect, TerrainKind, UnitClass};
+use crate::data::Rect;
 use crate::world::{SideId, TICK_SECS, UnitId, World};
 
 #[derive(Clone, Debug, Serialize)]
@@ -32,7 +32,10 @@ pub struct MapInfo {
     pub rows: u32,
     /// Ground cover per cell, row-major; values index `terrain_kinds`.
     pub terrain: Vec<u8>,
-    pub terrain_kinds: Vec<TerrainKind>,
+    /// The `terrain` keys of the War Packs, for choosing art.
+    pub terrain_kinds: Vec<String>,
+    /// What players read for each kind.
+    pub terrain_names: Vec<String>,
     /// Elevation in metres at grid corners, row-major, `(cols + 1) * (rows + 1)`.
     pub heights: Vec<f32>,
 }
@@ -53,7 +56,8 @@ pub struct UnitInfo {
     pub side: SideId,
     pub name: String,
     pub type_name: String,
-    pub class: UnitClass,
+    /// The block type's tags, such as `foot` or `mounted`, for choosing art.
+    pub tags: Vec<String>,
     pub start_men: u32,
     pub frontage: f64,
     pub depth: f64,
@@ -85,8 +89,9 @@ impl World {
                 cell: m.cell.to_f64(),
                 cols: m.cols,
                 rows: m.rows,
-                terrain: m.terrain.iter().map(|k| k.index() as u8).collect(),
-                terrain_kinds: TerrainKind::ALL.to_vec(),
+                terrain: m.terrain.iter().map(|k| k.0).collect(),
+                terrain_kinds: self.era.terrain.iter().map(|t| t.key.clone()).collect(),
+                terrain_names: self.era.terrain.iter().map(|t| t.name.clone()).collect(),
                 heights: m.heights.iter().map(|h| h.to_f32()).collect(),
             },
             sides: self
@@ -109,7 +114,7 @@ impl World {
                         side: u.side,
                         name: u.name.clone(),
                         type_name: t.name.clone(),
-                        class: t.class,
+                        tags: t.tags.clone(),
                         start_men: u.start_men,
                         frontage: t.frontage.to_f64(),
                         depth: t.depth.to_f64(),

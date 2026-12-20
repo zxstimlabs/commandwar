@@ -25,19 +25,31 @@ export class Heights {
   }
 }
 
-export function terrainAt(map: MapInfo, x: number, y: number): string {
+function terrainIndex(map: MapInfo, x: number, y: number): number {
   const i = Math.min(Math.max(Math.floor(x / map.cell), 0), map.cols - 1);
   const j = Math.min(Math.max(Math.floor(y / map.cell), 0), map.rows - 1);
-  return map.terrain_kinds[map.terrain[j * map.cols + i]];
+  return map.terrain[j * map.cols + i];
+}
+
+/** The War Packs' key for the ground at a point, such as "woods". */
+export function terrainAt(map: MapInfo, x: number, y: number): string {
+  return map.terrain_kinds[terrainIndex(map, x, y)];
+}
+
+/** What players read for the ground at a point. */
+export function terrainName(map: MapInfo, x: number, y: number): string {
+  return map.terrain_names[terrainIndex(map, x, y)];
 }
 
 type Rgb = [number, number, number];
 
+// Ground colours by terrain key. Kinds a pack adds without art here are drawn as
+// open ground.
 const GROUND: Record<string, Rgb> = {
-  Open: [222, 221, 190],
-  Woods: [150, 168, 118],
-  Town: [205, 190, 168],
-  Marsh: [184, 205, 192],
+  open: [222, 221, 190],
+  woods: [150, 168, 118],
+  town: [205, 190, 168],
+  marsh: [184, 205, 192],
 };
 const HIGH: Rgb = [214, 196, 150];
 
@@ -86,18 +98,18 @@ export function paintTerrain(map: MapInfo, heights: Heights): HTMLCanvasElement 
       const shade = Math.min(1.12, Math.max(0.72, 0.92 + 0.5 * (light - 0.63)));
 
       const kind = terrainAt(map, x, y);
-      const base = GROUND[kind] ?? GROUND.Open;
-      const t = kind === "Open" ? Math.max(0, (h - lo) / span) * 0.85 : 0;
+      const base = GROUND[kind] ?? GROUND.open;
+      const t = kind === "open" || !(kind in GROUND) ? Math.max(0, (h - lo) / span) * 0.85 : 0;
       let r = base[0] + (HIGH[0] - base[0]) * t;
       let g = base[1] + (HIGH[1] - base[1]) * t;
       let b = base[2] + (HIGH[2] - base[2]) * t;
 
       const n = hash(px, py);
-      if (kind === "Woods" && n < 0.09) {
+      if (kind === "woods" && n < 0.09) {
         r *= 0.72;
         g *= 0.78;
         b *= 0.7;
-      } else if (kind === "Marsh" && py % 6 === 0 && (px + Math.floor(py / 6) * 3) % 9 < 4) {
+      } else if (kind === "marsh" && py % 6 === 0 && (px + Math.floor(py / 6) * 3) % 9 < 4) {
         r *= 0.8;
         g *= 0.88;
         b *= 0.95;
@@ -121,7 +133,7 @@ function drawTowns(ctx: CanvasRenderingContext2D, map: MapInfo) {
   ctx.fillStyle = "rgba(110, 84, 70, 0.75)";
   for (let j = 0; j < map.rows; j++) {
     for (let i = 0; i < map.cols; i++) {
-      if (map.terrain_kinds[map.terrain[j * map.cols + i]] !== "Town") continue;
+      if (map.terrain_kinds[map.terrain[j * map.cols + i]] !== "town") continue;
       for (let b = 0; b < 3; b++) {
         const x = (i * map.cell + 6 + hash(i, j * 7 + b) * (map.cell - 22)) / TERRAIN_MPP;
         const y = (j * map.cell + 6 + hash(j, i * 5 + b) * (map.cell - 22)) / TERRAIN_MPP;

@@ -27,7 +27,7 @@ mod step;
 mod world;
 
 pub use command::{Command, CommandError};
-pub use data::{Era, LoadError, Rect, Scenario, TerrainKind, UnitClass, UnitType, UnitTypeId};
+pub use data::{Era, LoadError, Rect, Scenario, Terrain, TerrainId, UnitType, UnitTypeId};
 pub use event::{EndReason, Event};
 pub use info::{BattleInfo, MapInfo, SideInfo, UnitInfo};
 pub use map::Map;
