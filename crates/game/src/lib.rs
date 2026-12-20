@@ -136,6 +136,26 @@ mod tests {
         assert_eq!(a.world.checksum(), b.world.checksum());
     }
 
+    /// Today's battles, fought AI against AI, pinned bit for bit. If this fails, the
+    /// battles now play out differently: expected after a change to the rules, the
+    /// AI or the data (update the values), a bug after a refactor that should
+    /// change nothing.
+    #[test]
+    fn pinned_battles() {
+        let pinned: [(&str, &str, u64, u64); 6] = [
+            (ERA, RIDGE, 5, 0x6f66_b578_1629_ff98),
+            (ERA, RIDGE, 11, 0xe24d_62bf_25fa_9df7),
+            (ERA, RIDGE, 21, 0x34a8_4d48_9eb3_8d3b),
+            (ROMAN, BROOK, 5, 0xf9eb_ceef_1084_6a96),
+            (ROMAN, BROOK, 11, 0xac40_1016_2970_94a6),
+            (ROMAN, BROOK, 21, 0x9155_1776_23ad_08a7),
+        ];
+        for (era, scenario, seed, checksum) in pinned {
+            let game = ai_battle_in(era, scenario, seed);
+            assert_eq!(game.world.checksum(), checksum, "seed {seed}: got {:#018x}", game.world.checksum());
+        }
+    }
+
     #[test]
     fn replaying_the_log_reproduces_the_battle() {
         let original = ai_battle(21);

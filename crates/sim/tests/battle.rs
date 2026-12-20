@@ -127,6 +127,14 @@ fn same_seed_same_battle() {
     assert_ne!(a.checksum(), c.checksum());
 }
 
+/// A scripted battle (no AI) pinned bit for bit: the simulation alone must not
+/// change unless a rule or the data does.
+#[test]
+fn pinned_scripted_battle() {
+    let w = run_scripted(7, 1500);
+    assert_eq!(w.checksum(), 0xc65f_f446_ec46_b0d0, "got {:#018x}", w.checksum());
+}
+
 #[test]
 fn a_battle_reaches_a_result() {
     let w = run_scripted(3, 4 * 3600);
