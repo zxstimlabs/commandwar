@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 100">
+  <defs>
+    <linearGradient id="gold" x2="0" y2="1">
+      <stop stop-color="#bc863f"/>
+      <stop offset=".25" stop-color="#ffedba"/>
+      <stop offset=".52" stop-color="#d7a65b"/>
+      <stop offset=".77" stop-color="#ffdc8c"/>
+      <stop offset="1" stop-color="#99642a"/>
+    </linearGradient>
+    <g id="wing" fill="url(#gold)">
+      <path d="M105 38 85 18Q81 14 74 14L6 6Q11 13 22 15L76 22Q80 22 84 26L103 43Z"/>
+      <path d="m76 24-59-8q7 8 18 9l43 6 23 16-19-20q-2-2-6-3Z"/>
+      <path d="m77 33-47-6q7 8 17 9l32 3 19 12Z"/>
+      <path d="m79 41-35-3q8 8 16 8l20 1 17 8Z"/>
+      <path d="m80 49-23-1q7 7 16 7l10-1 16 5Z"/>
+      <path d="m85 56-15 2q7 5 15 4l14-1Z"/>
+      <path d="m92 63-10 3q5 3 11 1l8-3Z"/>
+      <path d="M116 90Q84 84 76 66Q80 82 116 93Z"/>
+      <path d="M81 75Q73 74 70 63Q79 68 81 75ZM88 81Q78 82 72 76Q82 76 88 81ZM96 86Q86 89 79 84Q89 82 96 86ZM106 90Q98 95 89 91Q98 87 106 90ZM92 81Q84 78 84 70Q91 73 92 81ZM102 86Q93 82 94 74Q101 79 102 86Z"/>
+    </g>
+  </defs>
+  <use href="#wing"/>
+  <use href="#wing" transform="translate(240 0) scale(-1 1)"/>
+  <path fill="#17130e" stroke="url(#gold)" stroke-width="2" d="M120 22Q130 31 146 32L143 54Q141 72 120 83Q99 72 97 54L94 32Q110 31 120 22Z"/>
+  <path fill="none" stroke="#cda15e" d="M120 27Q131 35 142 35L139 54Q137 69 120 78Q103 69 101 54L98 35Q110 35 120 27Z"/>
+  <path fill="url(#gold)" d="M120 3l4 5-2 5v5l12-2 2 6-12-1v36l-4 14-4-14V21l-12 1 2-6 12 2v-5l-2-5Z"/>
+  <path stroke="#704317" d="M120 23v41"/>
+  <path fill="#f4ce85" d="m120 87 5 5-5 5-5-5Z"/>
+</svg>
