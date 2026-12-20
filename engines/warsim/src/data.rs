@@ -1,12 +1,13 @@
-//! Era and scenario definitions as written in data files (RON), and their compiled,
-//! validated form. Eras are data, not code: a new era is a new file.
+//! What WarSim reads from War Packs, as written (RON) and in its compiled,
+//! validated form: the `rules`, `weapons`, `blocks` and `terrain` a battle is fought
+//! with, and the `scenarios`. Eras are data, not code: a new era is a new pack.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use cw_math::{Fx, Vec2};
 use serde::{Deserialize, Serialize};
-use warcomputer::{CombatRules, WeaponProfile};
+use warcomputer::{Rules, WeaponProfile};
 
 use crate::map::{Map, MapDef};
 
@@ -60,6 +61,7 @@ impl TerrainKind {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TerrainDef {
     /// Movement speed multiplier.
     pub move_mult: Fx,
@@ -74,15 +76,9 @@ pub struct TerrainDef {
     pub conceal: Fx,
 }
 
+/// A block type, from the `blocks` section.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct CourierDef {
-    /// Messenger speed in m/s.
-    pub speed: Fx,
-    /// Seconds to write and hand over an order before the messenger rides.
-    pub base_delay_secs: Fx,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UnitTypeDef {
     pub name: String,
     pub class: UnitClass,
@@ -92,7 +88,8 @@ pub struct UnitTypeDef {
     /// Speed when charging home (within `charge_distance` of the target).
     #[serde(default)]
     pub charge_speed: Option<Fx>,
-    /// Distance from the target at which it breaks into a charge. Default 150 m.
+    /// Distance from the target at which it breaks into a charge; the rules'
+    /// `combat.charge_distance` when left out.
     #[serde(default)]
     pub charge_distance: Option<Fx>,
     /// Key into the era's `weapons`; none for troops that only fight hand to hand.
@@ -135,31 +132,10 @@ pub struct UnitTypeDef {
 }
 
 impl UnitTypeDef {
+    /// Set by `Era::compile` from the rules when the type leaves it out.
     pub fn charge_distance(&self) -> Fx {
-        self.charge_distance.unwrap_or(crate::world::CHARGE_DISTANCE)
+        self.charge_distance.unwrap_or_default()
     }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct EraDef {
-    pub id: String,
-    pub name: String,
-    pub courier: CourierDef,
-    #[serde(default)]
-    pub combat: CombatRules,
-    pub weapons: BTreeMap<String, WeaponProfile>,
-    pub unit_types: BTreeMap<String, UnitTypeDef>,
-    pub terrain: BTreeMap<TerrainKind, TerrainDef>,
-    /// How far the army's general (with a telescope) can see.
-    pub general_sight: Fx,
-    /// An army quits the field when its fighting units hold less than this share of
-    /// its starting strength.
-    #[serde(default = "army_breaks_below")]
-    pub army_breaks_below: Fx,
-    /// Each time a unit routs, the morale it can recover to drops by this share of
-    /// its starting morale. Units that have broken once are brittle.
-    #[serde(default = "rout_cap_loss")]
-    pub rout_cap_loss: Fx,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -183,30 +159,43 @@ impl std::ops::Deref for UnitType {
     }
 }
 
-/// A validated era, ready for the simulation.
+/// The rules, weapons, block types and terrain a battle is fought with, validated
+/// and ready for the simulation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Era {
-    pub id: String,
-    pub name: String,
-    pub courier: CourierDef,
-    pub combat: CombatRules,
+    /// WarComputer's rules: the `rules` section.
+    pub rules: Rules,
     pub weapons: Vec<WeaponProfile>,
     pub unit_types: Vec<UnitType>,
     /// Indexed by `TerrainKind::index()`.
     pub terrain: Vec<TerrainDef>,
-    pub general_sight: Fx,
-    pub army_breaks_below: Fx,
-    pub rout_cap_loss: Fx,
 }
 
 impl Era {
-    pub fn from_ron(src: &str) -> Result<Era, LoadError> {
-        Era::compile(parse_ron("era", src)?)
+    /// Reads the `rules` (optional), `weapons`, `blocks` and `terrain` sections of
+    /// merged War Pack content; `section` returns one as RON text.
+    pub fn load(section: impl Fn(&str) -> Option<String>) -> Result<Era, LoadError> {
+        let need = |name: &str| section(name).ok_or_else(|| LoadError(format!("the packs have no `{name}` section")));
+        let rules = match section("rules") {
+            Some(src) => parse_ron("rules", &src)?,
+            None => Rules::default(),
+        };
+        Era::compile(
+            rules,
+            parse_ron("weapons", &need("weapons")?)?,
+            parse_ron("blocks", &need("blocks")?)?,
+            parse_ron("terrain", &need("terrain")?)?,
+        )
     }
 
-    pub fn compile(def: EraDef) -> Result<Era, LoadError> {
-        let weapon_keys: Vec<&String> = def.weapons.keys().collect();
-        for (key, w) in &def.weapons {
+    pub fn compile(
+        rules: Rules,
+        weapons: BTreeMap<String, WeaponProfile>,
+        blocks: BTreeMap<String, UnitTypeDef>,
+        terrain: BTreeMap<TerrainKind, TerrainDef>,
+    ) -> Result<Era, LoadError> {
+        let weapon_keys: Vec<&String> = weapons.keys().collect();
+        for (key, w) in &weapons {
             if w.lethality.is_empty() {
                 return err(format!("weapon {key}: lethality needs at least one point"));
             }
@@ -218,41 +207,32 @@ impl Era {
             }
         }
         let mut unit_types = Vec::new();
-        for (key, t) in &def.unit_types {
+        for (key, t) in &blocks {
             let weapon = match &t.weapon {
                 None => None,
                 Some(w) => match weapon_keys.iter().position(|k| *k == w) {
                     Some(i) => Some(WeaponId(i as u16)),
-                    None => return err(format!("unit type {key}: unknown weapon {w}")),
+                    None => return err(format!("block {key}: unknown weapon {w}")),
                 },
             };
             if t.men == 0 || t.frontage <= Fx::ZERO || t.turn_secs <= Fx::ZERO {
-                return err(format!("unit type {key}: men, frontage and turn_secs must be positive"));
+                return err(format!("block {key}: men, frontage and turn_secs must be positive"));
             }
             if t.armor < Fx::ZERO || t.armor >= Fx::ONE {
-                return err(format!("unit type {key}: armor must be in 0..1"));
+                return err(format!("block {key}: armor must be in 0..1"));
             }
-            unit_types.push(UnitType { key: key.clone(), def: t.clone(), weapon });
+            let mut def = t.clone();
+            def.charge_distance.get_or_insert(rules.combat.charge_distance);
+            unit_types.push(UnitType { key: key.clone(), def, weapon });
         }
-        let mut terrain = Vec::new();
+        let mut kinds = Vec::new();
         for kind in TerrainKind::ALL {
-            match def.terrain.get(&kind) {
-                Some(t) => terrain.push(t.clone()),
-                None => return err(format!("era {}: terrain {kind:?} is not defined", def.id)),
+            match terrain.get(&kind) {
+                Some(t) => kinds.push(t.clone()),
+                None => return err(format!("terrain {kind:?} is not defined")),
             }
         }
-        Ok(Era {
-            id: def.id,
-            name: def.name,
-            courier: def.courier,
-            combat: def.combat,
-            weapons: def.weapons.into_values().collect(),
-            unit_types,
-            terrain,
-            general_sight: def.general_sight,
-            army_breaks_below: def.army_breaks_below,
-            rout_cap_loss: def.rout_cap_loss,
-        })
+        Ok(Era { rules, weapons: weapons.into_values().collect(), unit_types, terrain: kinds })
     }
 
     pub fn unit_type(&self, id: UnitTypeId) -> &UnitType {
@@ -295,6 +275,7 @@ impl Rect {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UnitDef {
     pub name: String,
     #[serde(rename = "type")]
@@ -305,6 +286,7 @@ pub struct UnitDef {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SideDef {
     pub name: String,
     /// Display colour for the front-end, e.g. "#3a64c8".
@@ -318,12 +300,14 @@ pub struct SideDef {
     pub units: Vec<UnitDef>,
 }
 
+/// A battle, from the `scenarios` section.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScenarioDef {
     pub name: String,
     #[serde(default)]
     pub description: String,
-    /// The `id` of the era this scenario is written for.
+    /// The era as players read it, shown with the battle's name.
     pub era: String,
     pub map: MapDef,
     pub sides: Vec<SideDef>,
@@ -345,9 +329,6 @@ impl Scenario {
     }
 
     pub fn compile(def: ScenarioDef, era: &Era) -> Result<Scenario, LoadError> {
-        if def.era != era.id {
-            return err(format!("scenario is for era {}, not {}", def.era, era.id));
-        }
         if def.sides.len() < 2 || def.sides.len() > 8 {
             return err("a scenario needs 2 to 8 sides");
         }
@@ -359,7 +340,7 @@ impl Scenario {
             }
             for u in &side.units {
                 if era.unit_type_id(&u.kind).is_none() {
-                    return err(format!("{} / {}: unknown unit type {}", side.name, u.name, u.kind));
+                    return err(format!("{} / {}: unknown block type {}", side.name, u.name, u.kind));
                 }
                 if !bounds.contains(u.pos) {
                     return err(format!("{} / {}: off the map", side.name, u.name));
@@ -383,12 +364,4 @@ fn two() -> Fx {
 
 fn default_minutes() -> u32 {
     240
-}
-
-fn army_breaks_below() -> Fx {
-    Fx::ratio(4, 10)
-}
-
-fn rout_cap_loss() -> Fx {
-    Fx::ratio(15, 100)
 }

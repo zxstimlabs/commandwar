@@ -9,7 +9,7 @@
         "the_brook": (
             name: "The Brook",
             description: "The tribes hold the slope below their oppidum. Weather their charge, then break them.",
-            era: "roman",
+            era: "Roman Republic",
             max_minutes: 120,
 
             map: (

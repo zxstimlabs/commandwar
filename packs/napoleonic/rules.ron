@@ -1,0 +1,28 @@
+// Napoleonic Wars, c. 1800–1815.
+//
+// Numbers are first guesses for the prototype. Calibrate them against history
+// with the headless runner:  cargo run --release -p cw-cli -- --battles 200
+//
+// Units: metres, seconds, men. Morale and modifiers are fractions (0.25 = 25 %).
+//
+// WarComputer's rules. Anything left out keeps the engine's default, listed in
+// engines/warcomputer/src/rules.rs.
+(
+    rules: (
+        combat: (
+            killed_ratio: 0.25,
+        ),
+        morale: (
+            shaken_below: 0.6,
+            wavering_below: 0.4,
+            rout_below: 0.25,
+            rally_above: 0.5,
+            loss_shock: 0.025,
+        ),
+        command: (
+            courier_speed: 6,    // a galloping aide-de-camp, m/s
+            courier_delay: 20,   // writing and handing over the order
+            general_sight: 2500, // with a telescope, from horseback
+        ),
+    ),
+)

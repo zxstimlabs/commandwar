@@ -75,10 +75,10 @@ impl World {
         BattleInfo {
             name: self.name.clone(),
             description: self.description.clone(),
-            era: self.era.name.clone(),
+            era: self.era_name.clone(),
             tick_secs: TICK_SECS.to_f64(),
             max_ticks: self.max_ticks,
-            army_breaks_below: self.era.army_breaks_below.to_f64(),
+            army_breaks_below: self.era.rules.outcome.army_breaks_below.to_f64(),
             map: MapInfo {
                 width: m.width.to_f64(),
                 height: m.height.to_f64(),

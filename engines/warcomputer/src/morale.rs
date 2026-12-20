@@ -1,7 +1,7 @@
 use cw_math::Fx;
 use serde::{Deserialize, Serialize};
 
-use crate::{Aspect, CombatRules, MoraleRules};
+use crate::{Aspect, MoraleRules, Rules};
 
 /// What a unit's morale lets it do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -19,11 +19,11 @@ pub enum MoraleState {
 
 impl MoraleState {
     /// Multiplier on fire and melee output.
-    pub fn effectiveness(self) -> Fx {
+    pub fn effectiveness(self, rules: &MoraleRules) -> Fx {
         match self {
             MoraleState::Steady => Fx::ONE,
-            MoraleState::Shaken => Fx::ratio(8, 10),
-            MoraleState::Wavering => Fx::ratio(55, 100),
+            MoraleState::Shaken => rules.shaken_effect,
+            MoraleState::Wavering => rules.wavering_effect,
             MoraleState::Routing => Fx::ZERO,
         }
     }
@@ -72,19 +72,19 @@ pub struct ShockInput {
 }
 
 /// Morale lost from casualties.
-pub fn casualty_shock(input: &ShockInput, rules: &CombatRules) -> Fx {
+pub fn casualty_shock(input: &ShockInput, rules: &Rules) -> Fx {
     shock_from_losses(Fx::from_int(i64::from(input.losses)), input, rules)
 }
 
 /// Like `casualty_shock`, with fractional (expected) losses; `input.losses` is ignored.
-pub(crate) fn shock_from_losses(losses: Fx, input: &ShockInput, rules: &CombatRules) -> Fx {
+pub(crate) fn shock_from_losses(losses: Fx, input: &ShockInput, rules: &Rules) -> Fx {
     if losses <= Fx::ZERO || input.men_before == 0 {
         return Fx::ZERO;
     }
     let pct_lost = losses * 100 / i64::from(input.men_before);
     let mut shock = pct_lost * rules.morale.loss_shock * input.weapon_shock;
-    shock *= input.aspect.multiplier(rules);
-    shock *= discipline_factor(input.discipline);
+    shock *= input.aspect.multiplier(&rules.combat);
+    shock *= discipline_factor(input.discipline, &rules.morale);
     if input.supported {
         shock *= Fx::ONE - rules.morale.support_reduction;
     }
@@ -93,9 +93,26 @@ pub(crate) fn shock_from_losses(losses: Fx, input: &ShockInput, rules: &CombatRu
     shock * e.factor(-e.resolve_per_10m, input.height_advantage)
 }
 
-/// 1.3 for a rabble (0) down to 0.7 for the best troops (1).
-pub fn discipline_factor(discipline: Fx) -> Fx {
-    Fx::ratio(13, 10) - Fx::ratio(6, 10) * discipline.clamp01()
+/// Shock not tied to casualties (a charge striking home), lessened by support.
+pub fn direct_shock(shock: Fx, supported: bool, rules: &MoraleRules) -> Fx {
+    if supported { shock * (Fx::ONE - rules.support_reduction) } else { shock }
+}
+
+/// How much a shock hurts troops of this discipline: `untrained_shock` for a
+/// rabble (0) down to `trained_shock` for the best troops (1).
+pub fn discipline_factor(discipline: Fx, rules: &MoraleRules) -> Fx {
+    rules.untrained_shock - (rules.untrained_shock - rules.trained_shock) * discipline.clamp01()
+}
+
+/// The shock to a unit of this discipline when a friend close by routs.
+pub fn rout_contagion(discipline: Fx, rules: &MoraleRules) -> Fx {
+    rules.rout_contagion * discipline_factor(discipline, rules)
+}
+
+/// The highest morale a unit can recover to: its starting morale, less
+/// `rout_cap_loss` of it for every time it has routed.
+pub fn morale_cap(start: Fx, times_routed: u32, rules: &MoraleRules) -> Fx {
+    (start - start * rules.rout_cap_loss * i64::from(times_routed)).max(Fx::ZERO)
 }
 
 /// Conditions for morale recovery over a span of time.
@@ -156,7 +173,7 @@ mod tests {
 
     #[test]
     fn shock_scales_with_aspect_support_and_height() {
-        let rules = CombatRules::default();
+        let rules = Rules::default();
         // 5 % losses, average discipline: 5 * 0.025 = 0.125.
         let base = casualty_shock(&input(25), &rules);
         assert!((base.to_f64() - 0.125).abs() < 1e-6, "{base}");
@@ -195,5 +212,20 @@ mod tests {
         );
         assert_eq!(recover(Fx::ratio(79, 100), &calm, &r), Fx::ratio(8, 10));
         assert_eq!(recover(m, &RecoveryInput { routing: true, enemy_near: true, ..calm }, &r), m);
+    }
+
+    #[test]
+    fn discipline_and_routs() {
+        let r = MoraleRules::default();
+        assert_eq!(discipline_factor(Fx::ZERO, &r), r.untrained_shock);
+        assert_eq!(discipline_factor(Fx::ONE, &r), r.trained_shock);
+        assert_eq!(discipline_factor(Fx::HALF, &r), Fx::ONE);
+        // The defaults are exactly the old fixed curve, 1.3 down to 0.7.
+        let d = Fx::ratio(37, 100);
+        assert_eq!(discipline_factor(d, &r), Fx::ratio(13, 10) - Fx::ratio(6, 10) * d);
+        assert_eq!(morale_cap(Fx::ratio(8, 10), 0, &r), Fx::ratio(8, 10));
+        assert!(morale_cap(Fx::ratio(8, 10), 2, &r) < morale_cap(Fx::ratio(8, 10), 1, &r));
+        assert_eq!(morale_cap(Fx::ratio(8, 10), 100, &r), Fx::ZERO);
+        assert_eq!(direct_shock(Fx::ONE, true, &r), Fx::ONE - r.support_reduction);
     }
 }

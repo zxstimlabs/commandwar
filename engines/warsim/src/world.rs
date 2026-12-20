@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use cw_math::{Checksum, Fx, Rng, Vec2};
 use serde::{Deserialize, Serialize};
-use warcomputer::{Losses, MoraleState};
+use warcomputer::{Losses, MoraleState, morale_cap};
 
 use crate::data::{Era, LoadError, Rect, Scenario, UnitType, UnitTypeId};
 use crate::map::Map;
@@ -13,16 +13,6 @@ pub const TICK_SECS: Fx = Fx::ONE;
 pub const SPOT_EVERY: u32 = 3;
 /// Height of a standing man, used as the target height for line of sight.
 pub const TARGET_HEIGHT: Fx = Fx::from_int(2);
-/// Eye height of a mounted general.
-pub const GENERAL_EYE: Fx = Fx::from_int(3);
-/// How fast a general rides about the field, in m/s.
-pub const GENERAL_SPEED: Fx = Fx::from_int(4);
-/// Centre-to-centre distance at which two units are in contact.
-pub const MELEE_RANGE: Fx = Fx::from_int(40);
-/// Distance from the target at which charging troops break into a charge.
-pub const CHARGE_DISTANCE: Fx = Fx::from_int(150);
-/// A routing unit can't rally while a fighting enemy is this close.
-pub const ROUT_SAFE_DISTANCE: Fx = Fx::from_int(400);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -170,6 +160,8 @@ pub struct World {
     pub map: Arc<Map>,
     pub name: String,
     pub description: String,
+    /// The era as players read it (the scenario's `era`).
+    pub era_name: String,
     pub sides: Vec<Side>,
     /// Indexed by `UnitId`. Units are never removed; see `Unit::gone`.
     pub units: Vec<Unit>,
@@ -183,20 +175,15 @@ pub struct World {
 }
 
 impl World {
-    pub fn from_ron(era_src: &str, scenario_src: &str, seed: u64) -> Result<World, LoadError> {
-        let era = Era::from_ron(era_src)?;
-        let scenario = Scenario::from_ron(scenario_src, &era)?;
-        Ok(World::new(era, scenario, seed))
-    }
-
     /// Loads the scenario `scenario` from merged War Pack content. `section`
     /// returns one of the content's sections as RON text (see `cw-pack`); WarSim
-    /// reads `era` and `scenarios`.
+    /// reads `rules`, `weapons`, `blocks`, `terrain` and `scenarios`.
     pub fn load(section: impl Fn(&str) -> Option<String>, scenario: &str, seed: u64) -> Result<World, LoadError> {
-        let need = |name: &str| section(name).ok_or_else(|| LoadError(format!("the packs have no `{name}` section")));
-        let era = Era::from_ron(&need("era")?)?;
-        let scenarios: std::collections::BTreeMap<String, Box<ron::value::RawValue>> =
-            crate::data::parse_ron("scenarios", &need("scenarios")?)?;
+        let era = Era::load(&section)?;
+        let scenarios: std::collections::BTreeMap<String, Box<ron::value::RawValue>> = crate::data::parse_ron(
+            "scenarios",
+            &section("scenarios").ok_or_else(|| LoadError("the packs have no `scenarios` section".into()))?,
+        )?;
         let src = scenarios.get(scenario).ok_or_else(|| LoadError(format!("no scenario named {scenario}")))?;
         let scenario = Scenario::from_ron(src.get_ron(), &era)
             .map_err(|e| LoadError(format!("scenarios.{scenario}: {}", e.0.trim_start_matches("scenario: "))))?;
@@ -256,6 +243,7 @@ impl World {
             map: Arc::new(map),
             name: def.name,
             description: def.description,
+            era_name: def.era,
             sides,
             units,
             couriers: Vec::new(),
@@ -285,8 +273,7 @@ impl World {
     /// every time it has routed.
     pub fn morale_cap(&self, unit: UnitId) -> Fx {
         let u = self.unit(unit);
-        let base = self.era.unit_type(u.kind).morale;
-        (base - base * self.era.rout_cap_loss * i64::from(u.times_routed)).max(Fx::ZERO)
+        morale_cap(self.era.unit_type(u.kind).morale, u32::from(u.times_routed), &self.era.rules.morale)
     }
 
     /// Share of the side's starting men still in fighting units.

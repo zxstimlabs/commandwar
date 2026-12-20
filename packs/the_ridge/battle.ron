@@ -8,7 +8,7 @@
         "the_ridge": (
             name: "The Ridge",
             description: "Red holds a ridge and can hide behind it. Find them, then break them.",
-            era: "napoleonic",
+            era: "Napoleonic Wars",
             max_minutes: 180,
 
             map: (

@@ -50,7 +50,7 @@ pub fn guess_morale(state: MoraleState) -> Fx {
 pub fn attack_score(view: &Perception, me: &Sized, enemy: &Sized) -> Fx {
     let t = view.era.unit_type(me.kind);
     let (a, b) = (force(view, me), force(view, enemy));
-    let rules = &view.era.combat;
+    let rules = &view.era.rules;
     let mut score = if t.engage_range > Fx::ZERO && !me.out_of_ammo {
         odds::firefight(&a, &b, t.engage_range, rules).ratio()
     } else {

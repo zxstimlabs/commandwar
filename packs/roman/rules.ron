@@ -1,0 +1,39 @@
+// The Roman Republic at war, c. 200–30 BC: the manipular and cohort legions
+// against Gauls, Carthaginians and Hellenistic kingdoms.
+//
+// Ancient battles are decided at sword's length. Missiles soften and shake; the
+// melee grinds; morale breaks; and a broken army is cut down in the pursuit.
+// Numbers are first guesses; calibrate with:  cargo run --release -p cw-cli
+//
+// Units: metres, seconds, men. Morale and modifiers are fractions (0.25 = 25 %).
+//
+// WarComputer's rules. Anything left out keeps the engine's default, listed in
+// engines/warcomputer/src/rules.rs.
+(
+    rules: (
+        combat: (
+            killed_ratio: 0.3,
+            melee_rate_per_min: 0.03,
+            melee_shock: 1.5,
+            pursuit_rate_per_min: 0.03,
+            pursuit_killed_ratio: 0.7, // routing men were cut down, not taken
+        ),
+        morale: (
+            shaken_below: 0.6,
+            wavering_below: 0.4,
+            rout_below: 0.25,
+            rally_above: 0.5,
+            loss_shock: 0.015,
+            rout_contagion: 0.1,
+            rout_cap_loss: 0.2,
+        ),
+        command: (
+            courier_speed: 5,    // a mounted messenger, m/s
+            courier_delay: 15,   // a spoken order and a trumpet call
+            general_sight: 1500, // no telescopes: what a mounted man can see
+        ),
+        outcome: (
+            army_breaks_below: 0.45, // ancient armies collapsed suddenly
+        ),
+    ),
+)

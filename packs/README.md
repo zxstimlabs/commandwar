@@ -34,9 +34,16 @@ Each content file is a RON struct whose fields are **sections**:
 
 | Section | Read by | What it holds |
 | --- | --- | --- |
-| `era` | WarSim, WarComputer | Rules, weapons, unit types, terrain |
+| `rules` | WarComputer | Every number the rules use: combat, morale, movement, command, outcome |
+| `weapons` | WarSim, WarComputer | Weapons by key: rate of fire, lethality by range, ammunition |
+| `blocks` | WarSim | Block types by key: men, speed, weapon, melee, morale, size |
+| `terrain` | WarSim | Ground by kind: speed, cover, sight blocked, concealment |
 | `scenarios` | WarSim | Battles by id: map, sides, armies |
 | `art` | Front-ends only | How the battle is presented, such as `menu_map: "papyrus"` |
+
+Every field of `rules` has a default, listed in
+[engines/warcomputer/src/rules.rs](../engines/warcomputer/src/rules.rs), so a pack
+lists only what its era changes. Battles can be fought with no `rules` section.
 
 The existing packs are the best guide to the fields. Numbers are in metres,
 seconds and men; morale and modifiers are fractions (0.25 = 25 %).
@@ -50,10 +57,11 @@ changes:
 
 ```ron
 (
-    era: (
-        unit_types: {
-            "veteran_cohort": (morale: 0.95),  // everything else stays as in roman
-        },
+    blocks: {
+        "veteran_cohort": (morale: 0.95),  // everything else stays as in roman
+    },
+    rules: (
+        outcome: (army_breaks_below: 0.5),
     ),
 )
 ```

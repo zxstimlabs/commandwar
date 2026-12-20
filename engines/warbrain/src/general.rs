@@ -229,7 +229,7 @@ fn sized_enemy(e: &SeenEnemy) -> Sized {
 }
 
 fn power(view: &Perception, u: &Sized) -> Fx {
-    warcomputer::odds::power(&crate::assess::force(view, u), &view.era.combat)
+    warcomputer::odds::power(&crate::assess::force(view, u), &view.era.rules)
 }
 
 fn enemy_center(view: &Perception) -> Vec2 {

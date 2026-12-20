@@ -4,17 +4,17 @@
 //! own generator.
 
 use cw_math::{Fx, Vec2};
+use warcomputer::movement::{climb_factor, rout_speed};
+use warcomputer::outcome::{army_holds, points_winner, shattered};
 use warcomputer::{
     Aspect, ChargeInput, Combatant, FireInput, MoraleState, RecoveryInput, ShockInput, casualty_shock, charge_shock,
-    discipline_factor, morale_state, recover, resolve_fire, resolve_melee, resolve_pursuit, split_hits,
+    direct_shock, morale_state, recover, resolve_fire, resolve_melee, resolve_pursuit, rout_contagion, split_hits,
+    split_pursuit,
 };
 
 use crate::data::UnitClass;
 use crate::event::{EndReason, Event};
-use crate::world::{
-    GENERAL_EYE, GENERAL_SPEED, Gone, MELEE_RANGE, Order, Phase, ROUT_SAFE_DISTANCE, SPOT_EVERY, SideId, TARGET_HEIGHT,
-    TICK_SECS, UnitId, World,
-};
+use crate::world::{Gone, Order, Phase, SPOT_EVERY, SideId, TARGET_HEIGHT, TICK_SECS, UnitId, World};
 
 /// What a unit means to do this tick.
 #[derive(Clone, Copy, Debug)]
@@ -50,15 +50,9 @@ struct Hit {
 
 /// cos(45°): a unit must face within 45° of its march direction before it steps off.
 const MARCH_ALIGNED: Fx = Fx::from_raw(3_037_000_500);
-/// Routing troops run this much faster than they march.
-const ROUT_SPEED: Fx = Fx::ratio(13, 10);
-/// Uphill slows units: speed × (1 − grade × this), at most −60 %.
-const CLIMB_PENALTY: Fx = Fx::from_int(4);
 const HALF_PI: Fx = Fx::from_raw(6_746_518_852);
 /// How far off the straight line a blocked unit edges round an obstacle (45°).
 const OBLIQUE: Fx = Fx::from_raw(3_373_259_426);
-/// Infantry gives up chasing a routing target that gets this far ahead.
-const PURSUIT_GIVE_UP: Fx = Fx::from_int(100);
 /// A march order counts as done within this distance of its goal.
 const ARRIVED: Fx = Fx::from_int(5);
 
@@ -105,9 +99,10 @@ impl World {
     }
 
     fn move_generals(&mut self) {
+        let speed = self.era.rules.command.general_speed;
         for s in &mut self.sides {
             if let Some(to) = s.general_target {
-                s.general = s.general.move_towards(to, GENERAL_SPEED * TICK_SECS);
+                s.general = s.general.move_towards(to, speed * TICK_SECS);
                 if s.general == to {
                     s.general_target = None;
                 }
@@ -120,8 +115,9 @@ impl World {
     pub fn update_spotting(&mut self) {
         let n = self.units.len();
         let mut spotted: Vec<u8> = self.units.iter().map(|u| u.side.bit()).collect();
+        let command = &self.era.rules.command;
         for side in &self.sides {
-            let mut observers: Vec<(Vec2, Fx, Fx)> = vec![(side.general, GENERAL_EYE, self.era.general_sight)];
+            let mut observers: Vec<(Vec2, Fx, Fx)> = vec![(side.general, command.general_eye, command.general_sight)];
             for u in self.units.iter().filter(|u| u.side == side.id && u.active()) {
                 let t = self.era.unit_type(u.kind);
                 observers.push((u.pos, t.eye_height, t.sight));
@@ -151,7 +147,8 @@ impl World {
     /// Map cells `side` can currently see, one byte per cell. For drawing fog of war.
     pub fn visible_cells(&self, side: SideId) -> Vec<u8> {
         let s = self.side(side);
-        let mut observers = vec![(s.general, GENERAL_EYE, self.era.general_sight)];
+        let command = &self.era.rules.command;
+        let mut observers = vec![(s.general, command.general_eye, command.general_sight)];
         for u in self.units.iter().filter(|u| u.side == side && u.active()) {
             let t = self.era.unit_type(u.kind);
             observers.push((u.pos, t.eye_height, t.sight));
@@ -205,7 +202,7 @@ impl World {
                     return Intent::stay(u.pos, Some(to_target));
                 }
                 let engage = self.engage_range(i);
-                let stand_off = if engage > Fx::ZERO { engage } else { MELEE_RANGE };
+                let stand_off = if engage > Fx::ZERO { engage } else { self.era.rules.combat.melee_range };
                 if dist <= stand_off {
                     return Intent::stay(u.pos, Some(to_target));
                 }
@@ -281,14 +278,15 @@ impl World {
     fn blocked(&self, i: usize, dest: Vec2, target: Option<usize>) -> bool {
         let u = &self.units[i];
         let width = self.era.unit_type(u.kind).frontage;
+        let melee_range = self.era.rules.combat.melee_range;
         self.units.iter().enumerate().any(|(j, o)| {
             if j == i || Some(j) == target || !o.fighting() {
                 return false;
             }
             let min = if o.side == u.side {
-                ((width + self.era.unit_type(o.kind).frontage) / 4).max(MELEE_RANGE)
+                ((width + self.era.unit_type(o.kind).frontage) / 4).max(melee_range)
             } else {
-                MELEE_RANGE - Fx::from_int(5)
+                melee_range - Fx::from_int(5)
             };
             let after = dest.distance_sq(o.pos);
             after < min * min && after < u.pos.distance_sq(o.pos)
@@ -305,8 +303,7 @@ impl World {
         let climb = self.map.height_at(probe) - self.map.height_at(from);
         let mut step = base;
         if climb > Fx::ZERO && run > Fx::ZERO {
-            let penalty = (climb / run * CLIMB_PENALTY).min(Fx::ratio(6, 10));
-            step = base * (Fx::ONE - penalty);
+            step = base * climb_factor(climb, run, &self.era.rules.movement);
         }
         from.move_towards(to, step)
     }
@@ -317,25 +314,26 @@ impl World {
         let home = self.sides[u.side.index()].deploy_zone.center();
         let mut dir = (home - u.pos).normalize_or_zero();
         if let Some((j, dist)) = self.nearest_enemy(i, |j| self.units[j].fighting())
-            && dist < ROUT_SAFE_DISTANCE * 2
+            && dist < self.era.rules.morale.safe_distance * 2
         {
             dir = (dir + (u.pos - self.units[j].pos).normalize_or_zero()).normalize_or_zero();
         }
         if dir == Vec2::ZERO || (home.distance(u.pos) < Fx::from_int(50) && !self.enemy_near(i)) {
             return Intent { dest: u.pos, face: None, busy: true, fleeing: true };
         }
-        let speed = t.charge_speed.unwrap_or(t.speed).max(t.speed * ROUT_SPEED);
+        let speed = rout_speed(t.speed, t.charge_speed, &self.era.rules.movement);
         let ground = self.era.terrain(self.map.terrain_at(u.pos)).move_mult;
         let dest = u.pos + dir * (speed * ground * TICK_SECS);
         Intent { dest, face: Some(dir), busy: true, fleeing: true }
     }
 
     fn enemy_near(&self, i: usize) -> bool {
-        self.nearest_enemy(i, |j| self.units[j].fighting()).is_some_and(|(_, d)| d < ROUT_SAFE_DISTANCE)
+        let safe = self.era.rules.morale.safe_distance;
+        self.nearest_enemy(i, |j| self.units[j].fighting()).is_some_and(|(_, d)| d < safe)
     }
 
     fn resolve_fire(&mut self, intents: &[Intent], hits: &mut Vec<Hit>) {
-        let rules = &self.era.combat;
+        let rules = &self.era.rules;
         let mut targets = vec![None; self.units.len()];
         let mut spent = vec![Fx::ZERO; self.units.len()];
         for i in 0..self.units.len() {
@@ -374,7 +372,7 @@ impl World {
                 men: u.men,
                 range: u.pos.distance(e.pos),
                 seconds: TICK_SECS,
-                effectiveness: u.state.effectiveness(),
+                effectiveness: u.state.effectiveness(&rules.morale),
                 height_diff: self.map.height_at(u.pos) - self.map.height_at(e.pos),
                 target_cover: self.era.terrain(self.map.terrain_at(e.pos)).cover,
                 target_armor: self.era.unit_type(e.kind).armor,
@@ -405,14 +403,15 @@ impl World {
 
     /// Charges, melee and pursuit.
     fn resolve_contact(&mut self, hits: &mut Vec<Hit>, events: &mut Vec<Event>) {
-        let rules = self.era.combat.clone();
+        let rules = self.era.rules.clone();
+        let melee_range = rules.combat.melee_range;
         let n = self.units.len();
 
         // Break off melees that no longer hold.
         for i in 0..n {
             if let Some(m) = self.units[i].melee_with {
                 let (u, o) = (&self.units[i], &self.units[m.index()]);
-                if !u.fighting() || !o.fighting() || u.pos.distance(o.pos) > MELEE_RANGE * 3 / 2 {
+                if !u.fighting() || !o.fighting() || u.pos.distance(o.pos) > melee_range * 3 / 2 {
                     self.units[i].melee_with = None;
                 }
             }
@@ -428,11 +427,11 @@ impl World {
             }
             let j = target.index();
             let e = &self.units[j];
-            if !e.active() || u.pos.distance(e.pos) > MELEE_RANGE {
+            if !e.active() || u.pos.distance(e.pos) > melee_range {
                 continue;
             }
             if e.state == MoraleState::Routing {
-                let captured = resolve_pursuit(u.men, t.pursuit, e.men, TICK_SECS, &rules, &mut self.rng);
+                let captured = resolve_pursuit(u.men, t.pursuit, e.men, TICK_SECS, &rules.combat, &mut self.rng);
                 if captured > 0 {
                     hits.push(Hit {
                         target: j,
@@ -452,7 +451,7 @@ impl World {
                 let shock = charge_shock(
                     &ChargeInput {
                         impact: t.charge_impact,
-                        effectiveness: u.state.effectiveness(),
+                        effectiveness: u.state.effectiveness(&rules.morale),
                         height_diff,
                         struck_on: aspect,
                         defender_discipline: self.era.unit_type(e.kind).discipline,
@@ -485,7 +484,7 @@ impl World {
                 continue;
             }
             let reach = |j: usize| {
-                self.units[j].fighting() && u.pos.distance_sq(self.units[j].pos) <= MELEE_RANGE * MELEE_RANGE
+                self.units[j].fighting() && u.pos.distance_sq(self.units[j].pos) <= melee_range * melee_range
             };
             if let Some((j, _)) = self.nearest_enemy(i, reach) {
                 let (id, other) = (u.id, self.units[j].id);
@@ -508,7 +507,7 @@ impl World {
                 Combatant {
                     men: u.men,
                     melee: self.era.unit_type(u.kind).melee,
-                    effectiveness: u.state.effectiveness(),
+                    effectiveness: u.state.effectiveness(&rules.morale),
                     elevation: self.map.height_at(u.pos),
                     struck_on: Aspect::of(u.pos, u.facing, o.pos),
                     cover: self.era.terrain(self.map.terrain_at(u.pos)).cover,
@@ -523,7 +522,7 @@ impl World {
                         target,
                         casualties,
                         captured: 0,
-                        weapon_shock: rules.melee_shock,
+                        weapon_shock: rules.combat.melee_shock,
                         aspect: struck.struck_on,
                         attacker_elevation: attacker.elevation,
                         direct_shock: Fx::ZERO,
@@ -574,7 +573,7 @@ impl World {
     }
 
     fn apply_hits(&mut self, hits: &[Hit]) {
-        let rules = self.era.combat.clone();
+        let rules = self.era.rules.clone();
         let mut order: Vec<usize> = (0..hits.len()).collect();
         order.sort_by_key(|&k| hits[k].target); // stable: keeps insertion order per target
         let men_at_start: Vec<u32> = self.units.iter().map(|u| u.men).collect();
@@ -587,12 +586,9 @@ impl World {
             }
             let discipline = self.era.unit_type(u.kind).discipline;
             let height_advantage = self.map.height_at(u.pos) - h.attacker_elevation;
-            let mut losses = split_hits(h.casualties.min(u.men), &rules, &mut self.rng);
+            let mut losses = split_hits(h.casualties.min(u.men), &rules.combat, &mut self.rng);
             let caught = h.captured.min(u.men - losses.total());
-            let slain =
-                self.rng.round_stochastic(Fx::from_int(i64::from(caught)) * rules.pursuit_killed_ratio).min(caught);
-            losses.killed += slain;
-            losses.captured = caught - slain;
+            losses.add(split_pursuit(caught, &rules.combat, &mut self.rng));
             let shock = casualty_shock(
                 &ShockInput {
                     losses: losses.total(),
@@ -604,11 +600,7 @@ impl World {
                     discipline,
                 },
                 &rules,
-            ) + if supported {
-                h.direct_shock * (Fx::ONE - rules.morale.support_reduction)
-            } else {
-                h.direct_shock
-            };
+            ) + direct_shock(h.direct_shock, supported, &rules.morale);
             let tick = self.tick;
             let u = &mut self.units[h.target];
             u.men -= losses.total();
@@ -621,12 +613,13 @@ impl World {
     /// A friendly fighting unit stands close by.
     fn supported(&self, i: usize) -> bool {
         let u = &self.units[i];
-        let r = self.era.combat.morale.support_radius;
+        let r = self.era.rules.morale.support_radius;
         self.units.iter().any(|o| o.id != u.id && o.side == u.side && o.fighting() && o.pos.distance_sq(u.pos) <= r * r)
     }
 
     fn update_morale(&mut self, events: &mut Vec<Event>) {
-        let rules = self.era.combat.morale.clone();
+        let rules = self.era.rules.morale.clone();
+        let outcome = self.era.rules.outcome.clone();
         let tick = self.tick;
         let mut newly_routed = Vec::new();
         for i in 0..self.units.len() {
@@ -647,7 +640,7 @@ impl World {
             };
             let morale = recover(u.morale, &input, &rules);
             let state = morale_state(morale, u.state == MoraleState::Routing, &rules);
-            let shattered = u.men * 5 < u.start_men;
+            let shattered = shattered(u.men, u.start_men, &outcome);
             let u = &mut self.units[i];
             u.morale = morale;
             if state != u.state {
@@ -678,7 +671,7 @@ impl World {
                 let discipline = self.era.unit_type(self.units[i].kind).discipline;
                 let o = &mut self.units[i];
                 if o.side == side && o.fighting() && i != r && o.pos.distance_sq(pos) <= radius * radius {
-                    o.morale = (o.morale - rules.rout_contagion * discipline_factor(discipline)).max(Fx::ZERO);
+                    o.morale = (o.morale - rout_contagion(discipline, &rules)).max(Fx::ZERO);
                 }
             }
         }
@@ -693,7 +686,9 @@ impl World {
                     let infantry = self.era.unit_type(u.kind).class == UnitClass::Infantry;
                     // Formed infantry can't catch running men; it halts rather than chase.
                     !e.active()
-                        || (infantry && e.state == MoraleState::Routing && u.pos.distance(e.pos) > PURSUIT_GIVE_UP)
+                        || (infantry
+                            && e.state == MoraleState::Routing
+                            && u.pos.distance(e.pos) > self.era.rules.movement.give_up_distance)
                 }
                 _ => false,
             };
@@ -707,12 +702,13 @@ impl World {
     }
 
     fn check_end(&mut self, events: &mut Vec<Event>) {
-        let threshold = self.era.army_breaks_below;
+        let rules = &self.era.rules.outcome;
         let fighting: Vec<bool> = self
             .sides
             .iter()
             .map(|s| {
-                self.units.iter().any(|u| u.side == s.id && u.fighting()) && self.fighting_share(s.id) >= threshold
+                self.units.iter().any(|u| u.side == s.id && u.fighting())
+                    && army_holds(self.fighting_share(s.id), rules)
             })
             .collect();
         let (winner, reason) = if fighting.iter().any(|f| !f) {
@@ -728,11 +724,10 @@ impl World {
     }
 
     /// On time-out, the side keeping the largest share of its men in fighting units
-    /// wins, unless the top two are within five points.
+    /// wins, unless the next is close behind.
     fn leader_on_points(&self) -> Option<SideId> {
-        let mut scores: Vec<(Fx, SideId)> = self.sides.iter().map(|s| (self.fighting_share(s.id), s.id)).collect();
-        scores.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        if scores.len() > 1 && scores[0].0 - scores[1].0 < Fx::ratio(5, 100) { None } else { Some(scores[0].1) }
+        let shares: Vec<Fx> = self.sides.iter().map(|s| self.fighting_share(s.id)).collect();
+        points_winner(&shares, &self.era.rules.outcome).map(|i| self.sides[i].id)
     }
 }
 

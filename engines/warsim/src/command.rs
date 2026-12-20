@@ -157,9 +157,7 @@ impl World {
     fn send_courier(&mut self, side: SideId, unit: UnitId, order: Order) -> u32 {
         let from = self.sides[side.index()].general;
         let dist = from.distance(self.units[unit.index()].pos);
-        let c = &self.era.courier;
-        let secs = c.base_delay_secs + dist / c.speed;
-        let secs = (secs.floor_int() + i64::from(!secs.fract().is_zero())).clamp(1, i64::from(u32::MAX / 2)) as u32;
+        let secs = warcomputer::command::courier_secs(dist, &self.era.rules.command);
         self.couriers.push(Courier {
             id: self.next_courier,
             side,

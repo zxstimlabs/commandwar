@@ -1,9 +1,10 @@
 use cw_math::Fx;
 use serde::{Deserialize, Serialize};
 
-/// A weapon as WarComputer sees it. Eras define these in data files: a pike,
-/// a musket, a rifle and a machine gun differ only in their numbers.
+/// A weapon as WarComputer sees it. War Packs define these: a pike, a musket, a
+/// rifle and a machine gun differ only in their numbers.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WeaponProfile {
     pub name: String,
     /// Shots per firing element per minute.
@@ -58,10 +59,22 @@ impl WeaponProfile {
     }
 }
 
-/// Era-wide rules for WarComputer. Every field has a default, so era files
-/// only list what they change.
+/// Every rule WarComputer applies: a War Pack's `rules` section. Every field has a
+/// default, so a pack lists only what its era changes.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Rules {
+    pub combat: CombatRules,
+    pub elevation: ElevationRules,
+    pub morale: MoraleRules,
+    pub movement: MovementRules,
+    pub command: CommandRules,
+    pub outcome: OutcomeRules,
+}
+
+/// Fire, melee, charges and pursuit.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct CombatRules {
     /// Share of casualties killed outright; the rest are wounded.
     pub killed_ratio: Fx,
@@ -79,8 +92,19 @@ pub struct CombatRules {
     /// Damage and shock multipliers for hits on a unit's flank or rear.
     pub flank_mult: Fx,
     pub rear_mult: Fx,
-    pub elevation: ElevationRules,
-    pub morale: MoraleRules,
+    /// Centre-to-centre distance in metres at which two units are in contact.
+    pub melee_range: Fx,
+    /// Distance from its target at which a unit breaks into a charge, unless its
+    /// type says otherwise.
+    pub charge_distance: Fx,
+    /// How far one span of fighting strays from the expected result: casualties
+    /// land evenly between (1 − this) and (1 + this) times the expectation.
+    pub randomness: Fx,
+    /// Share of terrain cover that still protects in hand-to-hand fighting.
+    pub melee_cover: Fx,
+    /// How much firepower counts against melee value in `odds::power`: one man's
+    /// expected casualties per minute at 100 m, times this, adds to his melee value.
+    pub power_fire_weight: Fx,
 }
 
 impl Default for CombatRules {
@@ -93,8 +117,11 @@ impl Default for CombatRules {
             melee_shock: Fx::ratio(15, 10),
             flank_mult: Fx::ratio(16, 10),
             rear_mult: Fx::ratio(22, 10),
-            elevation: ElevationRules::default(),
-            morale: MoraleRules::default(),
+            melee_range: Fx::from_int(40),
+            charge_distance: Fx::from_int(150),
+            randomness: Fx::HALF,
+            melee_cover: Fx::HALF,
+            power_fire_weight: Fx::from_int(25),
         }
     }
 }
@@ -102,7 +129,7 @@ impl Default for CombatRules {
 /// How height differences change combat. "Per 10 m" values scale with the height
 /// difference and are capped by `max_effect`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ElevationRules {
     /// Lethality bonus for firing downhill (penalty uphill), per 10 m of height.
     pub fire_per_10m: Fx,
@@ -136,7 +163,7 @@ impl ElevationRules {
 /// Morale thresholds and dynamics. Morale is 0..1; each unit starts at its type's
 /// `morale` and can recover up to it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct MoraleRules {
     /// Below this a unit is Shaken: it fights less well.
     pub shaken_below: Fx,
@@ -146,8 +173,15 @@ pub struct MoraleRules {
     pub rout_below: Fx,
     /// A routing unit rallies once morale recovers above this.
     pub rally_above: Fx,
+    /// How well a Shaken and a Wavering unit fight, as a share of a Steady one.
+    pub shaken_effect: Fx,
+    pub wavering_effect: Fx,
     /// Morale lost per 1 % of current strength lost.
     pub loss_shock: Fx,
+    /// Shock multiplier for the least trained troops (discipline 0) and the best
+    /// (discipline 1), in between for the rest.
+    pub untrained_shock: Fx,
+    pub trained_shock: Fx,
     /// Morale regained per minute when not under fire.
     pub recovery_per_min: Fx,
     /// Recovery multiplier within `leader_radius` of the army's general.
@@ -160,6 +194,12 @@ pub struct MoraleRules {
     pub rout_contagion: Fx,
     /// Seconds without being hit before a unit counts as no longer under fire.
     pub calm_after_secs: Fx,
+    /// A routing unit can't rally while a fighting enemy is this close, in metres,
+    /// and flees away from any enemy within twice this.
+    pub safe_distance: Fx,
+    /// Each time a unit routs, the morale it can recover to drops by this share of
+    /// its starting morale. Units that have broken once are brittle.
+    pub rout_cap_loss: Fx,
 }
 
 impl Default for MoraleRules {
@@ -169,7 +209,11 @@ impl Default for MoraleRules {
             wavering_below: Fx::ratio(4, 10),
             rout_below: Fx::ratio(25, 100),
             rally_above: Fx::ratio(5, 10),
+            shaken_effect: Fx::ratio(8, 10),
+            wavering_effect: Fx::ratio(55, 100),
             loss_shock: Fx::ratio(25, 1000),
+            untrained_shock: Fx::ratio(13, 10),
+            trained_shock: Fx::ratio(7, 10),
             recovery_per_min: Fx::ratio(4, 100),
             leader_recovery_mult: Fx::from_int(2),
             leader_radius: Fx::from_int(600),
@@ -177,6 +221,87 @@ impl Default for MoraleRules {
             support_radius: Fx::from_int(300),
             rout_contagion: Fx::ratio(8, 100),
             calm_after_secs: Fx::from_int(30),
+            safe_distance: Fx::from_int(400),
+            rout_cap_loss: Fx::ratio(15, 100),
+        }
+    }
+}
+
+/// How fast units move over the ground.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MovementRules {
+    /// Routing troops run this much faster than they march (or charge, if faster).
+    pub rout_speed: Fx,
+    /// Uphill slows units: speed × (1 − grade × this), at most −`max_climb_penalty`.
+    pub climb_penalty: Fx,
+    pub max_climb_penalty: Fx,
+    /// Tags of units that can't catch running men: they give up a routing target
+    /// that gets `give_up_distance` metres ahead.
+    pub give_up_pursuit: Vec<String>,
+    pub give_up_distance: Fx,
+}
+
+impl Default for MovementRules {
+    fn default() -> Self {
+        MovementRules {
+            rout_speed: Fx::ratio(13, 10),
+            climb_penalty: Fx::from_int(4),
+            max_climb_penalty: Fx::ratio(6, 10),
+            give_up_pursuit: Vec::new(),
+            give_up_distance: Fx::from_int(100),
+        }
+    }
+}
+
+/// The general and the messengers who carry orders.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CommandRules {
+    /// Messenger speed in m/s.
+    pub courier_speed: Fx,
+    /// Seconds to write and hand over an order before the messenger rides.
+    pub courier_delay: Fx,
+    /// How fast a general rides about the field, in m/s.
+    pub general_speed: Fx,
+    /// How far the general can see, in metres: by eye, or with a telescope.
+    pub general_sight: Fx,
+    /// Eye height of a mounted general, in metres.
+    pub general_eye: Fx,
+}
+
+impl Default for CommandRules {
+    fn default() -> Self {
+        CommandRules {
+            courier_speed: Fx::from_int(6),
+            courier_delay: Fx::from_int(20),
+            general_speed: Fx::from_int(4),
+            general_sight: Fx::from_int(1500),
+            general_eye: Fx::from_int(3),
+        }
+    }
+}
+
+/// When a unit or an army is finished, and who wins.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OutcomeRules {
+    /// An army quits the field when its fighting units hold less than this share
+    /// of its starting strength.
+    pub army_breaks_below: Fx,
+    /// A unit with less than this share of its men left can no longer fight as one.
+    pub shattered_below: Fx,
+    /// When time runs out, the side keeping the largest share of its men in
+    /// fighting units wins, unless the next is within this share of it.
+    pub points_margin: Fx,
+}
+
+impl Default for OutcomeRules {
+    fn default() -> Self {
+        OutcomeRules {
+            army_breaks_below: Fx::ratio(4, 10),
+            shattered_below: Fx::ratio(1, 5),
+            points_margin: Fx::ratio(5, 100),
         }
     }
 }

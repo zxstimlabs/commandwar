@@ -5,7 +5,7 @@
 use cw_math::Fx;
 
 use crate::morale::{ShockInput, shock_from_losses};
-use crate::{Aspect, CombatRules, Combatant, FireInput, WeaponProfile, expected_fire, expected_melee};
+use crate::{Aspect, Combatant, FireInput, Rules, WeaponProfile, expected_fire, expected_melee};
 
 /// A unit as the odds calculator sees it.
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +49,7 @@ impl Odds {
     }
 }
 
-fn minutes_to_break(f: &Force, losses_per_min: Fx, weapon_shock: Fx, height_adv: Fx, rules: &CombatRules) -> Fx {
+fn minutes_to_break(f: &Force, losses_per_min: Fx, weapon_shock: Fx, height_adv: Fx, rules: &Rules) -> Fx {
     let shock = shock_from_losses(
         losses_per_min,
         &ShockInput {
@@ -70,7 +70,7 @@ fn minutes_to_break(f: &Force, losses_per_min: Fx, weapon_shock: Fx, height_adv:
     if shock.is_zero() { Fx::MAX } else { margin / shock }
 }
 
-fn fire_per_min(shooter: &Force, target: &Force, range: Fx, rules: &CombatRules) -> (Fx, Fx) {
+fn fire_per_min(shooter: &Force, target: &Force, range: Fx, rules: &Rules) -> (Fx, Fx) {
     match shooter.weapon {
         None => (Fx::ZERO, Fx::ONE),
         Some(w) => {
@@ -79,7 +79,7 @@ fn fire_per_min(shooter: &Force, target: &Force, range: Fx, rules: &CombatRules)
                 men: shooter.men,
                 range,
                 seconds: Fx::from_int(60),
-                effectiveness: crate::morale_state(shooter.morale, false, &rules.morale).effectiveness(),
+                effectiveness: crate::morale_state(shooter.morale, false, &rules.morale).effectiveness(&rules.morale),
                 height_diff: shooter.elevation - target.elevation,
                 target_cover: target.cover,
                 target_armor: target.armor,
@@ -91,7 +91,7 @@ fn fire_per_min(shooter: &Force, target: &Force, range: Fx, rules: &CombatRules)
 }
 
 /// Two units trading fire at `range`, front to front.
-pub fn firefight(a: &Force, b: &Force, range: Fx, rules: &CombatRules) -> Odds {
+pub fn firefight(a: &Force, b: &Force, range: Fx, rules: &Rules) -> Odds {
     let (on_b, a_shock) = fire_per_min(a, b, range, rules);
     let (on_a, b_shock) = fire_per_min(b, a, range, rules);
     Odds {
@@ -103,11 +103,11 @@ pub fn firefight(a: &Force, b: &Force, range: Fx, rules: &CombatRules) -> Odds {
 }
 
 /// A frontal melee between two units.
-pub fn melee(a: &Force, b: &Force, rules: &CombatRules) -> Odds {
+pub fn melee(a: &Force, b: &Force, rules: &Rules) -> Odds {
     let c = |f: &Force| Combatant {
         men: f.men,
         melee: f.melee,
-        effectiveness: crate::morale_state(f.morale, false, &rules.morale).effectiveness(),
+        effectiveness: crate::morale_state(f.morale, false, &rules.morale).effectiveness(&rules.morale),
         elevation: f.elevation,
         struck_on: Aspect::Front,
         cover: f.cover,
@@ -122,13 +122,11 @@ pub fn melee(a: &Force, b: &Force, rules: &CombatRules) -> Odds {
     }
 }
 
-/// Weight of fire relative to melee in `power`: a musket line's ~0.06 casualties
-/// per man per minute at 100 m counts about the same as melee value 1.5.
-const FIRE_WEIGHT: i64 = 25;
-
 /// A rough single-number strength for force ratios: men × morale × discipline ×
-/// (melee + weighted firepower at 100 m). Use `firefight`/`melee` for actual matchups.
-pub fn power(f: &Force, rules: &CombatRules) -> Fx {
+/// (melee + firepower at 100 m × `CombatRules::power_fire_weight`). With the default
+/// weight of 25, a musket line's ~0.06 casualties per man per minute counts about
+/// the same as melee value 1.5. Use `firefight`/`melee` for actual matchups.
+pub fn power(f: &Force, rules: &Rules) -> Fx {
     let fire_per_man = f.weapon.map_or(Fx::ZERO, |w| {
         let one_man = FireInput {
             weapon: w,
@@ -145,7 +143,7 @@ pub fn power(f: &Force, rules: &CombatRules) -> Fx {
     });
     // Armour multiplies staying power: it divides the casualties a unit takes.
     let quality = (Fx::ONE + f.discipline / 2) / (Fx::ONE - f.armor.clamp(Fx::ZERO, Fx::ratio(9, 10)));
-    Fx::from_int(i64::from(f.men)) * f.morale * quality * (f.melee + fire_per_man * FIRE_WEIGHT)
+    Fx::from_int(i64::from(f.men)) * f.morale * quality * (f.melee + fire_per_man * rules.combat.power_fire_weight)
 }
 
 #[cfg(test)]
@@ -181,7 +179,7 @@ mod tests {
 
     #[test]
     fn even_fight_is_even() {
-        let rules = CombatRules::default();
+        let rules = Rules::default();
         let w = musket();
         let o = firefight(&line(&w, 600), &line(&w, 600), Fx::from_int(100), &rules);
         assert_eq!(o.a_losses_per_min, o.b_losses_per_min);
@@ -193,7 +191,7 @@ mod tests {
 
     #[test]
     fn numbers_cover_and_height_matter() {
-        let rules = CombatRules::default();
+        let rules = Rules::default();
         let w = musket();
         let range = Fx::from_int(100);
         assert!(firefight(&line(&w, 900), &line(&w, 600), range, &rules).favours_a());
@@ -206,7 +204,7 @@ mod tests {
 
     #[test]
     fn melee_odds() {
-        let rules = CombatRules::default();
+        let rules = Rules::default();
         let w = musket();
         let cav = Force { melee: Fx::ratio(16, 10), weapon: None, ..line(&w, 400) };
         assert!(melee(&line(&w, 600), &cav, &rules).ratio() > Fx::ZERO);
