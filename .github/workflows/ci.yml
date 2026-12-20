@@ -1,0 +1,121 @@
+# Every push and pull request: lint and test the Rust workspace (WarComputer,
+# WarBrain, the sim), build the WebAssembly and the site, and dry-run the deploy.
+# Pushes to main then deploy the site to the commandwar Worker on Cloudflare.
+#
+# Caches stay small: only main saves them (pull requests reuse main's), the Rust
+# cache keeps compiled dependencies but not our own crates, and the toolchain
+# cache holds just the pinned toolchain.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Cancel superseded pull request runs; never cancel a deploy halfway.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CF_SEND_TELEMETRY: "false"
+
+jobs:
+  build:
+    name: Test, build and deploy
+    runs-on: ubuntu-latest
+    env:
+      ON_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      HAS_CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # --- Rust toolchain (pinned in rust-toolchain.toml) ---------------------
+      - name: Read the pinned Rust toolchain
+        id: rust
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          echo "toolchain=${channel}-x86_64-unknown-linux-gnu" >> "$GITHUB_OUTPUT"
+      - name: Restore the Rust toolchain
+        id: rustup-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.rustup/toolchains/${{ steps.rust.outputs.toolchain }}
+            ~/.rustup/update-hashes/${{ steps.rust.outputs.toolchain }}
+          key: rustup-${{ steps.rust.outputs.toolchain }}-${{ hashFiles('rust-toolchain.toml') }}
+      - name: Install the Rust toolchain
+        run: rustup toolchain install && rustc --version
+      - name: Save the Rust toolchain
+        if: steps.rustup-cache.outputs.cache-hit != 'true' && env.ON_MAIN == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.rustup/toolchains/${{ steps.rust.outputs.toolchain }}
+            ~/.rustup/update-hashes/${{ steps.rust.outputs.toolchain }}
+          key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
+
+      # Downloaded crates and compiled dependencies (host and wasm32).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ env.ON_MAIN == 'true' }}
+
+      # --- Rust checks -------------------------------------------------------
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --release
+      - name: TypeScript types match the Rust definitions
+        run: |
+          cargo test -q -p cw-sim --features ts --lib export_typescript
+          git diff --exit-code -- web/src/generated
+
+      # --- Web build ---------------------------------------------------------
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      # wasm-pack downloads wasm-bindgen and wasm-opt here on first use.
+      - name: Cache wasm-pack tools
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/.wasm-pack
+          key: wasm-pack-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: web/package.json
+      - name: Cache Bun packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('web/bun.lock') }}
+      - name: Install web dependencies
+        working-directory: web
+        run: bun install --frozen-lockfile
+      - name: Build the site
+        working-directory: web
+        run: bun run build
+
+      # --- Deploy ------------------------------------------------------------
+      - name: Check the deploy (no upload)
+        working-directory: web
+        run: bunx cf deploy ./dist --dry-run
+      - name: Deploy to Cloudflare
+        if: env.ON_MAIN == 'true' && env.HAS_CLOUDFLARE_TOKEN == 'true'
+        working-directory: web
+        run: bunx cf deploy ./dist
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Explain a skipped deploy
+        if: env.ON_MAIN == 'true' && env.HAS_CLOUDFLARE_TOKEN != 'true'
+        run: echo "::warning::Not deployed. Add the CLOUDFLARE_API_TOKEN repository secret to deploy from CI."
