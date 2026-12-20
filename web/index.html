@@ -2,63 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CommandWar</title>
+    <script>
+      // Until the start menu lands, send visitors to the battle. Older links
+      // used ?battle= for the scenario.
+      const params = new URLSearchParams(location.search);
+      if (params.has("battle")) {
+        params.set("scenario", params.get("battle"));
+        params.delete("battle");
+      }
+      location.replace("battle" + (params.size ? "?" + params : ""));
+    </script>
   </head>
-  <body>
-    <div id="app">
-      <header id="topbar">
-        <div class="brand">CommandWar</div>
-        <div class="titles">
-          <div id="title"></div>
-          <div id="era" class="dim"></div>
-        </div>
-        <span id="phase" class="badge deployment">Deployment</span>
-        <div id="clock"></div>
-        <button id="begin" class="primary" title="Enter">Begin battle</button>
-        <div class="spacer"></div>
-        <div id="speed" role="group" aria-label="Battle speed">
-          <button id="pause" title="Pause (Space)">Pause</button>
-          <button data-speed="0" title="Speed 1 (5 battle seconds per second)">1</button>
-          <button data-speed="1" title="Speed 2 (10 battle seconds per second)">2</button>
-          <button data-speed="2" title="Speed 3 (20 battle seconds per second)">3</button>
-          <button data-speed="3" title="Speed 4 (40 battle seconds per second)">4</button>
-        </div>
-      </header>
-
-      <main id="stage">
-        <div id="map"></div>
-        <div id="deploy-banner">
-          <b>Deployment.</b> Drag your units within your deployment zone (Q/E to turn them). Right-click to give opening
-          orders; they are carried out the moment the battle starts. Drag your general's flag to choose your command
-          post. <span class="dim">Once the battle starts, every order is carried by messenger from your general.</span>
-        </div>
-        <section id="log"><ol id="log-list"></ol></section>
-        <div id="cursor"></div>
-        <div id="loading">Unrolling the map…</div>
-      </main>
-
-      <aside id="side">
-        <section>
-          <p id="briefing" class="briefing"></p>
-        </section>
-        <section id="army"></section>
-        <section id="selection"></section>
-        <section id="help">
-          <button id="help-toggle" class="link">Controls</button>
-          <dl>
-            <dt>Select</dt><dd>Click a unit · Shift-click to add · Shift-drag a box</dd>
-            <dt>Move</dt><dd>Right-click the ground (groups keep their shape)</dd>
-            <dt>Attack</dt><dd>Right-click a visible enemy</dd>
-            <dt>Hold</dt><dd>H</dd>
-            <dt>General</dt><dd>Click his flag (or G), then right-click. A general close behind the line means faster messengers and steadier troops.</dd>
-            <dt>Camera</dt><dd>Drag the map · scroll or pinch to zoom · WASD · F to fit</dd>
-            <dt>Time</dt><dd>Space to pause · 1–4 for speed</dd>
-          </dl>
-        </section>
-      </aside>
-      <div id="end" hidden></div>
-    </div>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
 </html>

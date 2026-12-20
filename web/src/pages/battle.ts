@@ -1,27 +1,19 @@
-import "./style.css";
-import napoleonic from "../../data/eras/napoleonic.ron?raw";
-import roman from "../../data/eras/roman.ron?raw";
-import theBrook from "../../data/scenarios/the_brook.ron?raw";
-import theRidge from "../../data/scenarios/the_ridge.ron?raw";
-import { Controller } from "./controller";
-import { Hud } from "./hud";
-import type { FromWorker, ToWorker } from "./protocol";
-import { BattleView } from "./view/battle";
+// The battle page: /battle?scenario=the_ridge&seed=123&side=1 (play the other army)
+// or &spectate (AI on both sides). The menu builds these links with battleUrl().
+import "../style.css";
+import { findBattle } from "../battles";
+import { Controller } from "../controller";
+import { Hud } from "../hud";
+import type { FromWorker, ToWorker } from "../protocol";
+import { BattleView } from "../view/battle";
 
-/** Playable battles; the first is the default. */
-const BATTLES: Record<string, { era: string; scenario: string }> = {
-  the_brook: { era: roman, scenario: theBrook },
-  the_ridge: { era: napoleonic, scenario: theRidge },
-};
-
-// URL options: ?battle=the_ridge  ?seed=123  ?side=1 (play the other army)  ?spectate (AI on both sides)
 const params = new URLSearchParams(location.search);
-const battle = BATTLES[params.get("battle") ?? ""] ?? Object.values(BATTLES)[0];
+const battle = findBattle(params.get("scenario"));
 const seed = Number(params.get("seed") ?? Math.floor(Math.random() * 1e9)) >>> 0;
 const viewer = Number(params.get("side") ?? 0);
 const spectate = params.has("spectate");
 
-const worker = new Worker(new URL("./sim.worker.ts", import.meta.url), { type: "module" });
+const worker = new Worker(new URL("../sim.worker.ts", import.meta.url), { type: "module" });
 let controller: Controller | null = null;
 
 worker.onmessage = async (e: MessageEvent<FromWorker>) => {

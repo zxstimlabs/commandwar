@@ -69,7 +69,7 @@ Eras (`data/eras/`) define unit types, weapons, terrain and morale rules.
 Scenarios (`data/scenarios/`) define a map and two armies. Both are
 [RON](https://github.com/ron-rs/ron) files, and the existing ones are the best
 guide to the format. To make a new scenario playable in the browser, add it to
-`BATTLES` in `web/src/main.ts`.
+`BATTLES` in `web/src/battles.ts`.
 
 Historical accuracy matters, but the game comes first. Say in your pull request
 where the numbers come from and what you simplified.

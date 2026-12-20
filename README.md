@@ -39,9 +39,9 @@ is the Roman Republic: a legion against a Gallic host at The Brook.
 | Pan / zoom / fit the map | Drag the map, WASD or arrow keys / mouse wheel / F |
 | Pause / speed | Space / 1 to 4 |
 
-URL options: `?battle=the_ridge` for the Napoleonic test scenario, `?seed=123`
-for a repeatable battle, `?side=1` to play the other army and `?spectate` to watch
-the AI fight itself.
+The battle page takes options in its address: `/battle?scenario=the_ridge` for
+the Napoleonic test scenario, `seed=123` for a repeatable battle, `side=1` to
+play the other army and `spectate=1` to watch the AI fight itself.
 
 ## The engines
 

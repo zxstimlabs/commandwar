@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -8,5 +9,14 @@ export default defineConfig({
     fs: { allow: [".."] },
   },
   worker: { format: "es" },
-  build: { target: "es2022" },
+  build: {
+    target: "es2022",
+    // Two pages: the menu at / and the battle at /battle.
+    rolldownOptions: {
+      input: {
+        index: resolve(import.meta.dirname, "index.html"),
+        battle: resolve(import.meta.dirname, "battle.html"),
+      },
+    },
+  },
 });
