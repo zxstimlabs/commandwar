@@ -1,5 +1,6 @@
 // The battle page: /battle?scenario=the_ridge&seed=123&side=1 (play the other army)
 // or &spectate (AI on both sides). The menu builds these links with battleUrl().
+import "../theme.css";
 import "../style.css";
 import { findBattle } from "../battles";
 import { Controller } from "../controller";

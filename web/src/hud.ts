@@ -171,7 +171,7 @@ export class Hud {
       <h2 class="${winner === viewer ? "good" : winner === null ? "" : "bad"}">${title}</h2>
       <p>${esc(why)}</p>
       <table><thead><tr><th></th><th>Men</th><th>Killed</th><th>Wounded</th><th>Captured</th><th>Still fighting</th></tr></thead><tbody>${rows}</tbody></table>
-      <div class="actions"><button id="again">New battle</button><button id="stay" class="secondary">Look at the field</button></div>
+      <div class="actions"><button id="again">Fight again</button><button id="menu" class="secondary">Main menu</button><button id="stay" class="secondary">Look at the field</button></div>
     </div>`;
     end.hidden = false;
     $("again").addEventListener("click", () => {
@@ -179,6 +179,7 @@ export class Hud {
       url.searchParams.set("seed", String(Math.floor(Math.random() * 1e9)));
       location.href = url.toString();
     });
+    $("menu").addEventListener("click", () => (location.href = "./"));
     $("stay").addEventListener("click", () => (end.hidden = true));
   }
 }
