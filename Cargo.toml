@@ -5,6 +5,8 @@ members = [
     "engines/warcomputer",
     "crates/math",
     "crates/sim",
+    "crates/game",
+    "crates/cli",
 ]
 
 [workspace.package]

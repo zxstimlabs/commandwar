@@ -1,0 +1,12 @@
+[package]
+name = "cw-game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+warbrain = { version = "0.1.0", path = "../../engines/warbrain" }
+cw-math = { version = "0.1.0", path = "../math" }
+cw-sim = { version = "0.1.0", path = "../sim" }
+serde = { version = "1.0.230", features = ["derive"] }
