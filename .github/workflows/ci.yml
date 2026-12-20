@@ -112,7 +112,7 @@ jobs:
       # --- Deploy check -----------------------------------------------------
       - name: Check the deploy (no upload)
         working-directory: web
-        run: bunx cf deploy ./dist --dry-run
+        run: bunx cf workers versions create ./dist --dry-run
       - name: Keep the site for the deploy job
         if: env.ON_MAIN == 'true'
         uses: actions/upload-artifact@v7
@@ -158,10 +158,19 @@ jobs:
         with:
           name: site
           path: web/dist
+      # Uploads a new version and sends all traffic to it, leaving the custom
+      # domains alone, so the token needs only the Editor role on this one
+      # Worker. Change domains from a maintainer's machine with `bun run deploy`.
       - name: Deploy
         if: env.HAS_CLOUDFLARE_TOKEN == 'true'
         working-directory: web
-        run: bunx cf deploy ./dist --message "${GITHUB_SHA::7}"
+        run: |
+          set -o pipefail
+          bunx cf workers versions create ./dist --message "${GITHUB_SHA::7}" 2>&1 | tee "$RUNNER_TEMP/upload.log"
+          version=$(grep -oE 'Worker Version ID: [0-9a-f-]{36}' "$RUNNER_TEMP/upload.log" | grep -oE '[0-9a-f-]{36}$')
+          if [ -z "$version" ]; then echo "::error::No version ID in the upload output"; exit 1; fi
+          bunx cf workers deployments create --worker commandwar --strategy percentage \
+            --versions "[{\"version_id\":\"$version\",\"percentage\":100}]"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
