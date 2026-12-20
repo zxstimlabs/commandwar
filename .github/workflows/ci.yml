@@ -2,6 +2,11 @@
 # WarBrain, the sim), build the WebAssembly and the site, and dry-run the deploy.
 # Pushes to main then deploy the site to the commandwar Worker on Cloudflare.
 #
+# Only the deploy job can read the Cloudflare token. It is an environment secret
+# of `production`, which only main may deploy to, so pull requests and other
+# branches never see it. The deploy job runs no project code and uses only
+# actions pinned to a commit.
+#
 # Caches stay small: only main saves them (pull requests reuse main's), the Rust
 # cache keeps compiled dependencies but not our own crates, and the toolchain
 # cache holds just the pinned toolchain.
@@ -27,11 +32,10 @@ env:
 
 jobs:
   build:
-    name: Test, build and deploy
+    name: Test and build
     runs-on: ubuntu-latest
     env:
       ON_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-      HAS_CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -105,17 +109,59 @@ jobs:
         working-directory: web
         run: bun run build
 
-      # --- Deploy ------------------------------------------------------------
+      # --- Deploy check -----------------------------------------------------
       - name: Check the deploy (no upload)
         working-directory: web
         run: bunx cf deploy ./dist --dry-run
-      - name: Deploy to Cloudflare
-        if: env.ON_MAIN == 'true' && env.HAS_CLOUDFLARE_TOKEN == 'true'
+      - name: Keep the site for the deploy job
+        if: env.ON_MAIN == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: site
+          path: web/dist
+          retention-days: 1
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to Cloudflare
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://commandwar.com
+    env:
+      HAS_CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+    steps:
+      - name: Explain a skipped deploy
+        if: env.HAS_CLOUDFLARE_TOKEN != 'true'
+        run: echo "::warning::Not deployed. Add the CLOUDFLARE_API_TOKEN secret to the production environment to deploy from CI."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HAS_CLOUDFLARE_TOKEN == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: env.HAS_CLOUDFLARE_TOKEN == 'true'
+        with:
+          node-version: lts/*
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: env.HAS_CLOUDFLARE_TOKEN == 'true'
+        with:
+          bun-version-file: web/package.json
+      # Installs the Cloudflare CLI at the exact version and hash in bun.lock.
+      - name: Install the Cloudflare CLI
+        if: env.HAS_CLOUDFLARE_TOKEN == 'true'
         working-directory: web
-        run: bunx cf deploy ./dist
+        run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.HAS_CLOUDFLARE_TOKEN == 'true'
+        with:
+          name: site
+          path: web/dist
+      - name: Deploy
+        if: env.HAS_CLOUDFLARE_TOKEN == 'true'
+        working-directory: web
+        run: bunx cf deploy ./dist --message "${GITHUB_SHA::7}"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      - name: Explain a skipped deploy
-        if: env.ON_MAIN == 'true' && env.HAS_CLOUDFLARE_TOKEN != 'true'
-        run: echo "::warning::Not deployed. Add the CLOUDFLARE_API_TOKEN repository secret to deploy from CI."
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
