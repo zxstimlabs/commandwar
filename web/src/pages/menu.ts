@@ -65,11 +65,15 @@ function armyCard(e: Entry, k: number, choosable: boolean): string {
     .map(([type, c]) => `<span>${esc(type)}${c > 1 ? ` <span class="dim">×${c}</span>` : ""}</span>`)
     .join("");
   const chosen = choosable && k === side;
-  const body = `<span class="head"><span class="swatch"></span><b>${esc(s.name)}</b></span>
+  // Mirror the map logo’s opposing armies without relying on color.
+  const arrow = k === 0
+    ? '<path d="M1 8h16v3H1zM15 3l10 6.5L15 16z"/>'
+    : '<path fill="none" stroke="currentColor" stroke-width="2.5" d="M10 3 3 9.5 10 16M4 9.5h8m3 0h4m3 0h4"/>';
+  const body = `<span class="head"><svg viewBox="0 0 26 18" fill="currentColor" aria-hidden="true">${arrow}</svg><b>${esc(s.name)}</b></span>
     <span class="count">${men.toLocaleString()} men · ${units.length} units</span>
     <span class="units">${list}</span>`;
-  if (!choosable) return `<div class="army" style="--side:${esc(s.color)}">${body}</div>`;
-  return `<button class="army${chosen ? " chosen" : ""}" data-side="${k}" aria-pressed="${chosen}" style="--side:${esc(s.color)}">
+  if (!choosable) return `<div class="army">${body}</div>`;
+  return `<button class="army${chosen ? " chosen" : ""}" data-side="${k}" aria-pressed="${chosen}">
     ${body}<span class="you">${chosen ? "Your command" : "Command this army"}</span></button>`;
 }
 

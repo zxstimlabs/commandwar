@@ -31,3 +31,7 @@ The wordmark uses uppercase Times New Roman Regular converted to paths. All SVGs
 | War gradient | `#FFF0B6` → `#E4BC73` → `#A26C30` |
 
 See the [trademark policy](../TRADEMARKS.md) for usage rights.
+
+## Social preview
+
+Use the [1200 × 630 PNG](../web/public/command-war.png) for link previews. To refresh it, capture [the source layout](social.html) in a 1200 × 630 viewport at 1× scale. The menu and battle pages share this image.

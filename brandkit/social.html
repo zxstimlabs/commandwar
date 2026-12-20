@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Command War social preview</title>
+  <style>
+    body { margin: 0; background: #000; }
+    main {
+      position: relative;
+      width: 1200px;
+      height: 630px;
+      background:
+        linear-gradient(90deg, #000 12%, #000e 33%, #0009 49%, transparent 65%),
+        radial-gradient(ellipse at 70% 48%, transparent 25%, #000b 80%),
+        url("../web/src/menu/table.jpg") right center / 87% auto no-repeat;
+    }
+    main::after {
+      content: "";
+      position: absolute;
+      inset: 22px;
+      border: 1px solid #ffffff40;
+    }
+    section {
+      position: absolute;
+      left: 66px;
+      top: 50%;
+      transform: translateY(-50%);
+      text-align: center;
+      color: white;
+      font: 500 18px system-ui, sans-serif;
+      letter-spacing: .23em;
+      text-transform: uppercase;
+      text-shadow: 0 2px 8px #000;
+    }
+    img { display: block; margin: auto; }
+    hr { width: 64%; border: 0; height: 1px; background: linear-gradient(90deg, transparent, white, transparent); margin: 0 auto 26px; }
+  </style>
+</head>
+<body>
+  <main>
+    <section>
+      <img src="stacked/stacked-transparent-light.svg" width="572" alt="Command War">
+      <hr>
+      Real-time strategy
+    </section>
+  </main>
+</body>
+</html>
