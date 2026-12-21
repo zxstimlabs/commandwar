@@ -8,6 +8,7 @@ export type LogTone = "info" | "good" | "bad" | "warn" | "quiet";
 
 export interface SelectionDetail {
   own: boolean;
+  commander?: string;
   name: string;
   type: string;
   men: number;
@@ -77,6 +78,7 @@ export class Hud {
   onBegin: () => void = () => {};
   private lastPhase = "";
   private lastSelection = "";
+  private firstUnit?: string;
 
   constructor(
     title: string,
@@ -120,7 +122,8 @@ export class Hud {
     const phase = s.phase.phase;
     if (phase !== this.lastPhase) {
       this.lastPhase = phase;
-      $("phase").textContent = phase === "Deployment" ? "Deployment" : phase === "Battle" ? "Battle" : "Ended";
+      $("app").dataset.phase = phase;
+      $("phase").textContent = phase === "Deployment" ? "Preparation" : phase === "Battle" ? "Battle" : "Ended";
       $("phase").className = `badge ${phase.toLowerCase()}`;
       $("begin").hidden = phase !== "Deployment";
       $("deploy-banner").hidden = phase !== "Deployment";
@@ -146,6 +149,9 @@ export class Hud {
         s.selection.length === 0
           ? `<p class="dim">Click a unit to select it. Shift-drag to select several. Click your general's flag to move him.</p>`
           : s.selection.map((u) => this.unitCard(u)).join("");
+      const first = s.selection[0]?.name;
+      if (first && first !== this.firstUnit) $("selection").querySelector(".card")?.scrollIntoView({ block: "nearest" });
+      this.firstUnit = first;
     }
   }
 
@@ -189,6 +195,7 @@ export class Hud {
     }
     return `<div class="card ${u.own ? "own" : "enemy"}">
       <h3>${esc(u.name)}</h3>
+      ${u.commander ? `<p class="command-owner">Commanded by <b>${esc(u.commander)}</b></p>` : ""}
       <p class="dim">${esc(u.type)}${u.formation ? ` in ${esc(u.formation.toLowerCase())}` : ""}${u.armor > 0 ? ` · armour ${Math.round(u.armor * 100)}%` : ""} · ${esc(u.terrain)}, ${u.elevation.toFixed(0)} m</p>
       ${u.own ? `<div class="row"><span>Men</span><div class="meter"><span style="width:${strength}%"></span></div><b>${u.men}</b></div>` : ""}
       ${lines.join("")}

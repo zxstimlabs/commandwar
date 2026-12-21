@@ -1,6 +1,7 @@
 // Runs the Rust simulation (compiled to WASM) off the UI thread, so the map never
 // stutters however busy the battle or the AI gets.
 import init, { Battle, listBattles } from "./wasm-pkg/cw_wasm.js";
+import type { BattleDef } from "./battles";
 import type { Event } from "./generated/Event";
 import type { Phase } from "./generated/Phase";
 import type { FromWorker, ToWorker } from "./protocol";
@@ -44,6 +45,7 @@ function frame() {
   }
 
   const units = new Float32Array(battle.units());
+  const leaders = new Float32Array(battle.leaders());
   const contacts = new Float32Array(battle.contacts());
   const couriers = new Float32Array(battle.couriers());
   const generals = new Float32Array(battle.generals());
@@ -53,7 +55,7 @@ function frame() {
     lastFog = now;
     fogDirty = false;
   }
-  const transfer: Transferable[] = [units.buffer, contacts.buffer, couriers.buffer, generals.buffer];
+  const transfer: Transferable[] = [units.buffer, leaders.buffer, contacts.buffer, couriers.buffer, generals.buffer];
   if (fog) transfer.push(fog.buffer);
   post(
     {
@@ -61,6 +63,7 @@ function frame() {
       tick: battle.tick(),
       phase: JSON.parse(battle.phase()) as Phase,
       units,
+      leaders,
       contacts,
       couriers,
       generals,
@@ -78,12 +81,14 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
     switch (msg.type) {
       case "init": {
         await init();
-        const ids = (JSON.parse(listBattles(msg.packs)) as { id: string }[]).map((b) => b.id);
-        const scenario = ids.includes(msg.scenario) ? msg.scenario : ids[0];
-        battle = new Battle(msg.packs, scenario, msg.seed, msg.viewer, Uint8Array.from(msg.ai));
+        const defs = JSON.parse(listBattles(msg.packs)) as BattleDef[];
+        const def = defs.find((entry) => entry.id === msg.scenario) ?? defs[0];
+        battle = new Battle(msg.packs, def.id, msg.seed, msg.viewer, Uint8Array.from(msg.ai));
         post({
           type: "ready",
+          def,
           info: JSON.parse(battle.info()),
+          leaderFields: Battle.leaderFields(),
           unitFields: Battle.unitFields(),
           contactFields: Battle.contactFields(),
           courierFields: Battle.courierFields(),

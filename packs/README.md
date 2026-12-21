@@ -9,6 +9,7 @@ read what the packs give them.
 | --- | --- |
 | `roman` | The Roman Republic: weapons, unit types, terrain and rules |
 | `the_brook` | A battle, built on `roman` |
+| [`zama`](zama/README.md) | Scipio Africanus against Hannibal, with two illustrated war tables |
 | `napoleonic` | A Napoleonic test era that keeps the engines era-neutral |
 | `the_ridge` | A test battle, built on `napoleonic` |
 

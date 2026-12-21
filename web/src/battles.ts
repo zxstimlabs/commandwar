@@ -13,7 +13,17 @@ export const PACKS: string = JSON.stringify(
   Object.fromEntries(Object.entries(files).map(([path, text]) => [path.replace(/^.*\/packs\//, ""), text])),
 );
 
-/** One battle, as the simulation's `listBattles` describes it. */
+/** Table textures, presentation and engraved symbols supplied by a pack. */
+export interface TableArt {
+  planning: string;
+  battle: string;
+  map: string;
+  commanders: string[];
+  briefings: string[];
+  layouts: string[];
+  emblems: Record<string, string>;
+}
+
 export interface BattleDef {
   /** The scenario's id, used in the battle page's URL. */
   id: string;
@@ -22,7 +32,7 @@ export interface BattleDef {
   /** A test battle that is not balanced yet. */
   experimental: boolean;
   /** The pack's art section: how front-ends present it. */
-  art: { menu_map?: MapStyle } | null;
+  art: { menu_map?: MapStyle; table?: TableArt } | null;
 }
 
 /** How the menu draws a battle's map: in the style of its era. */

@@ -25,10 +25,22 @@ let side = 0;
 async function load(): Promise<Entry[]> {
   await init();
   const defs = JSON.parse(listBattles(PACKS)) as BattleDef[];
+  defs.sort((a, b) => Number(!!b.art?.table) - Number(!!a.art?.table));
   return defs.map((def) => {
     const battle = new Battle(PACKS, def.id, 1, 0, Uint8Array.from([0, 1]));
     try {
-      return { def, info: JSON.parse(battle.info()) as BattleInfo };
+      // The engine only supplies a viewer's own roster. Read each starting
+      // army separately for the side picker, never during a running battle.
+      const info = JSON.parse(battle.info()) as BattleInfo;
+      for (const side of info.sides.slice(1)) {
+        const other = new Battle(PACKS, def.id, 1, side.id, new Uint8Array());
+        try {
+          info.units.push(...(JSON.parse(other.info()) as BattleInfo).units);
+        } finally {
+          other.free();
+        }
+      }
+      return { def, info };
     } finally {
       battle.free();
     }
@@ -71,6 +83,7 @@ function armyCard(e: Entry, k: number, choosable: boolean): string {
     ? '<path d="M1 8h16v3H1zM15 3l10 6.5L15 16z"/>'
     : '<path fill="none" stroke="currentColor" stroke-width="2.5" d="M10 3 3 9.5 10 16M4 9.5h8m3 0h4m3 0h4"/>';
   const body = `<span class="head"><svg viewBox="0 0 26 18" fill="currentColor" aria-hidden="true">${arrow}</svg><b>${esc(s.name)}</b></span>
+    ${e.def.art?.table ? `<span>${esc(e.def.art.table.commanders[k])}</span>` : ""}
     <span class="count">${men.toLocaleString()} men · ${units.length} units</span>
     <span class="units">${list}</span>`;
   if (!choosable) return `<div class="army">${body}</div>`;
@@ -128,7 +141,7 @@ const HOW = `<h2>How to play</h2>
 const ABOUT = `<h2>About</h2>
   <p class="lede">CommandWar is a real-time battle game across the eras of history, played as the general.</p>
   <p>It is an early prototype. The first era is the Roman Republic; more eras, battles and a campaign will follow.</p>
-  <p>Two engines drive every battle: <b>WarComputer</b> works out casualties, odds and morale, and <b>WarBrain</b> is the AI general, who sees and orders only what a human general could.</p>
+  <p><b>WarSim</b> moves the armies and carries reports. <b>WarComputer</b> works out casualties, odds and morale, and <b>WarBrain</b> is the AI general, who sees and orders only what a human general could.</p>
   <p>The game is open source. The code is under the GNU AGPL 3.0 or later, and the eras and scenarios under CC BY-SA 4.0. Contributions are welcome.</p>
   <p><a href="https://github.com/zxstimlabs/commandwar" target="_blank" rel="noopener">Source code and contributing on GitHub</a></p>
   <p class="fine">© 2026 Pyhash LLC and the CommandWar contributors. CommandWar is a trademark of Pyhash LLC.</p>`;

@@ -227,7 +227,11 @@ mod tests {
             battles(&lib).into_iter().map(|b| (b.id, b.pack, b.experimental)).collect();
         assert_eq!(
             list,
-            [("the_brook".into(), "the_brook".into(), false), ("the_ridge".into(), "the_ridge".into(), true)]
+            [
+                ("the_brook".into(), "the_brook".into(), false),
+                ("zama".into(), "zama".into(), false),
+                ("the_ridge".into(), "the_ridge".into(), true)
+            ]
         );
         assert!(load_world(&lib, "nowhere", 1).unwrap_err().contains("no pack has a scenario named nowhere"));
     }
@@ -261,6 +265,16 @@ mod tests {
         assert_eq!(a.ai_rejections, 0);
         let b = ai_battle_in(BROOK, 5);
         assert_eq!(a.world.checksum(), b.world.checksum());
+    }
+
+    #[test]
+    fn zama_runs_to_completion_with_both_armies() {
+        let game = ai_battle_in("zama", 1);
+        assert!(game.is_over());
+        assert_eq!(game.ai_rejections, 0);
+        assert_eq!(game.world.info(SideId(0)).units.len(), 19);
+        assert_eq!(game.world.info(SideId(1)).units.len(), 18);
+        assert_eq!(game.world.checksum(), ai_battle_in("zama", 1).world.checksum());
     }
 
     /// Today's battles, fought AI against AI, pinned bit for bit. If this fails, the

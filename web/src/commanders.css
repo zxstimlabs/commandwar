@@ -1,0 +1,62 @@
+#roster, #calls, .send-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#roster button {
+  flex: 1 1 110px;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 2px 7px;
+  padding: 8px;
+  text-align: left;
+}
+#roster b {
+  background: var(--army-color);
+  color: white;
+  text-align: center;
+  padding-right: 4px;
+  min-width: 24px;
+  clip-path: polygon(0 0, 100% 0, 80% 50%, 100% 100%, 0 100%);
+}
+#roster small {
+  grid-column: 1 / -1;
+  color: var(--dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+#commands [aria-pressed="true"] { border-color: var(--accent); }
+#commands button:disabled { cursor: default; }
+#commands button.primary:disabled { opacity: .45; }
+#commands :is(select, input) {
+  min-width: 0;
+  width: 100%;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  padding: 7px;
+  color: var(--ink);
+  font: inherit;
+  color-scheme: dark;
+}
+#directive:not([hidden]) {
+  display: grid;
+  gap: 9px;
+  margin-top: 12px;
+}
+#directive label:not([hidden]) {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 36% minmax(0, 1fr);
+}
+#commands p { font-size: 12px; }
+#commands #command-news:not(:empty) {
+  margin-top: 10px;
+  border-left: 2px solid var(--accent);
+  padding-left: 9px;
+}
+#signals { margin-top: 16px; }
+.send-row button, #calls button { flex: auto; padding: 8px 6px; }
+.directing :is(#planning,#selection,#deploy-banner) { display: none; }
+#side .command-owner { color: var(--dim); }
+.command-owner b { color: var(--ink); }

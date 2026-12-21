@@ -1,0 +1,10 @@
+(
+    id: "zama",
+    name: "Battle of Zama, 202 BC",
+    version: "0.1.0",
+    description: "Scipio Africanus and Hannibal Barca meet on the plains of North Africa.",
+    authors: ["CommandWar contributors"],
+    license: "CC-BY-SA-4.0",
+    depends: ["roman"],
+    files: ["blocks.ron", "battle.ron", "art.ron"],
+)

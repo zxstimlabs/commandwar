@@ -6,7 +6,8 @@ only what your troops can see, and the battle is decided by terrain, morale and
 timing as much as by numbers.
 
 **Play the prototype at [commandwar.com](https://commandwar.com).** The first era
-is the Roman Republic: a legion against a Gallic host at The Brook.
+is the Roman Republic. Lead Scipio Africanus or Hannibal Barca at the
+[Battle of Zama](packs/zama/README.md), or face the Gallic host at The Brook.
 
 > CommandWar is an early prototype. Expect rough edges, missing features and
 > balance changes.
@@ -28,6 +29,7 @@ is the Roman Republic: a legion against a Gallic host at The Brook.
 | Action | Input |
 | --- | --- |
 | Place units during deployment | Drag them; Q / E to turn them |
+| Cycle a selected block’s formation | R |
 | Begin the battle | Enter |
 | Select a unit / add to the selection | Click / Shift-click |
 | Select several units | Shift-drag a box |
@@ -35,6 +37,8 @@ is the Roman Republic: a legion against a Gallic host at The Brook.
 | Move, or attack the visible enemy under the cursor | Right-click |
 | Hold position | H |
 | Move your general | Click the general's flag (or press G), then right-click |
+| Give a directive | Select a numbered flag or a commander, choose a task and a map point, then set the start condition |
+| Release a directive waiting for a signal | During battle, click the matching signal under Commanders |
 | Inspect an enemy unit | Click it |
 | Pan / zoom / fit the map | Drag the map, WASD or arrow keys / mouse wheel / F |
 | Pause / speed | Space / 1 to 4 |

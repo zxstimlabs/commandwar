@@ -55,6 +55,7 @@ fn a_square_has_no_flank_and_carries_its_tags() {
     let square = formation(&w, "square");
     w.apply(BLUE, &Command::Form { unit: line, formation: square }).unwrap();
     assert_eq!(w.unit(line).formation, Some(square), "in deployment it forms at once");
+    assert_eq!(w.picture(BLUE).own[&line].formation, Some(square), "visible before the clock starts");
     assert_eq!(w.struck_on(line, behind), Aspect::Front);
     assert!(w.tags(line).any(|t| t == "square"));
     assert_eq!(w.frontage(line), w.unit_type(line).frontage * Fx::ratio(4, 10));

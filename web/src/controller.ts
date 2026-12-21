@@ -1,5 +1,6 @@
 // Ties the simulation worker, the map view and the HUD together, and turns mouse
 // and keyboard input into commands.
+import { Commanders } from "./commanders";
 import type { BattleInfo } from "./generated/BattleInfo";
 import type { Command } from "./generated/Command";
 import type { Event } from "./generated/Event";
@@ -14,6 +15,7 @@ export const SPEEDS = [5, 10, 20, 40];
 const FRAME_MS = 50;
 
 export class Controller {
+  private readonly commanders: Commanders;
   private prev: UnitTable;
   private curr: UnitTable;
   private prevContacts: ContactTable;
@@ -47,6 +49,8 @@ export class Controller {
     private readonly info: BattleInfo,
     private readonly viewer: number,
     private readonly hud: Hud,
+    leaderFields: string[],
+    private readonly spectate: boolean,
   ) {
     const empty = new Float32Array(info.units.length * view.unitStride);
     this.prev = this.curr = new UnitTable(empty, view.unitIdx, view.unitStride);
@@ -55,6 +59,16 @@ export class Controller {
     hud.onSpeed = (k) => this.setSpeed(k);
     hud.onPause = () => this.togglePause();
     hud.onBegin = () => this.send({ type: "Ready" });
+    if (view.table) {
+      document.getElementById("left")!.onclick = () => this.rotateSelected(-Math.PI / 4);
+      document.getElementById("right")!.onclick = () => this.rotateSelected(Math.PI / 4);
+      document.getElementById("form")!.onclick = () => this.nextFormation();
+    }
+    this.commanders = new Commanders(info, viewer, leaderFields, spectate, (cmd) => this.send(cmd), () => {
+      this.selected.clear();
+      this.generalSelected = false;
+      this.inspect = null;
+    }, (text) => this.commandNews(text));
     this.bindInput();
     view.app.ticker.add(() => this.render());
     this.setSpeed(1);
@@ -68,7 +82,13 @@ export class Controller {
     return this.phase.phase === "Ended";
   }
 
+  private commandNews(text: string, tone: LogTone = "info") {
+    this.hud.log(this.tick, text, tone);
+    this.commanders.news(text);
+  }
+
   send(command: Command) {
+    if (this.spectate) return;
     this.worker.postMessage({ type: "command", command } satisfies ToWorker);
   }
 
@@ -94,7 +114,7 @@ export class Controller {
         this.onFrame(msg);
         break;
       case "rejected":
-        this.hud.log(this.tick, `Can't do that: ${msg.reason}.`, "warn");
+        this.commandNews(`Can't do that: ${msg.reason}.`, "warn");
         break;
       case "error":
         this.hud.log(this.tick, `Simulation error: ${msg.message}`, "bad");
@@ -118,13 +138,17 @@ export class Controller {
     this.couriers = [];
     for (let k = 0; k + cs <= f.couriers.length; k += cs) {
       const r = (i: number) => f.couriers[k + i];
-      this.couriers.push({ x: r(ci.x), y: r(ci.y), unit: r(ci.unit), order: r(ci.order), ox: r(ci.ox), oy: r(ci.oy), eta: r(ci.eta) });
+      this.couriers.push({ x: r(ci.x), y: r(ci.y), unit: r(ci.unit), leader: r(ci.leader), order: r(ci.order), ox: r(ci.ox), oy: r(ci.oy), eta: r(ci.eta) });
     }
     this.generals = f.generals;
     this.tick = f.tick;
+    if (this.view.table && !this.layoutSet && f.phase.phase === "Deployment") {
+      this.bindLayouts();
+    }
     const wasDeploying = this.deploying;
     this.phase = f.phase;
     this.summary = f.summary;
+    this.commanders.update(f.leaders, this.curr, this.tick, this.phase.phase);
     if (f.fog) this.view.setFog(this.ended ? null : f.fog);
     for (const e of f.events) this.describe(e);
     if (wasDeploying && !this.deploying) this.dragging.clear();
@@ -190,6 +214,27 @@ export class Controller {
       case "BattleStarted":
         log("The battle begins.", "info");
         break;
+      case "DirectiveSent":
+      case "DirectiveNotSent":
+      case "DirectiveAcknowledged":
+      case "DirectiveReceived":
+      case "DirectiveStarted": {
+        if (e.side !== this.viewer) break;
+        const who = this.info.leaders.find((l) => l.id === e.leader)?.name ?? "Commander";
+        switch (e.type) {
+          case "DirectiveSent":
+            this.commandNews(`${who} · directive sent by ${this.info.links[e.link].name}, ETA ${mmss(e.eta)}.`);
+            break;
+          case "DirectiveNotSent": this.commandNews(`${who} is out of reach. Directive not sent.`, "warn"); break;
+          case "DirectiveAcknowledged": this.commandNews(`${who} acknowledged the directive.`, "good"); break;
+          case "DirectiveReceived": this.commandNews(`${who} received the directive.`); break;
+          case "DirectiveStarted": this.commandNews(`${who} started the directive.`); break;
+        }
+        break;
+      }
+      case "SignalGiven":
+        if (e.side === this.viewer) this.commandNews(`Signal given · ${this.info.signals[e.signal].name}.`);
+        break;
       case "OrderSent": {
         if (e.side !== this.viewer) break;
         const link = this.info.links[e.link];
@@ -230,6 +275,7 @@ export class Controller {
       const contact = (id: number) => (this.contacts.has(id) ? `the enemy ${guessedType(this.info, this.contacts.get(id, "type"), this.contacts.get(id, "conf")).toLowerCase()}` : "the enemy");
       return {
         own: true,
+        commander: this.info.leaders[t.get(i, "cmd")]?.name ?? this.view.table?.art.commanders[this.viewer] ?? "General",
         name: u.name,
         type: u.type_name,
         men: t.get(i, "men"),
@@ -311,9 +357,11 @@ export class Controller {
       contacts: this.contacts,
       alpha: Math.min(1, (performance.now() - this.frameAt) / FRAME_MS),
       couriers: this.couriers,
+      commands: this.commanders.map,
       generals: this.generals,
       tick: this.tick,
       deploying: this.deploying,
+      paused: this.paused,
       ended: this.ended,
       selected: this.selected,
       generalSelected: this.generalSelected,
@@ -375,6 +423,18 @@ export class Controller {
 
   private pointerDown(e: PointerEvent) {
     const p = this.local(e);
+    if (!this.ended && !this.spectate && e.button === 0) {
+      const slot = this.view.commanderAt(p.sx, p.sy);
+      if (slot >= 0) {
+        this.commanders.select(slot);
+        return;
+      }
+    }
+    if (this.commanders.map.selected !== null && (e.button === 0 || e.button === 2)) {
+      if (e.button === 2) this.commanders.point(p);
+      else this.panning = { x: p.sx, y: p.sy, moved: false };
+      return;
+    }
     if (e.button === 2) {
       this.giveOrder(p.x, p.y);
       return;
@@ -427,13 +487,14 @@ export class Controller {
     const p = this.local(e);
     this.hover = this.ownUnitAt(p.x, p.y);
     this.hoverContact = this.hover === null ? this.contactAt(p.x, p.y) : null;
-    this.view.app.canvas.style.cursor = this.hover !== null || this.hoverContact !== null || this.nearGeneral(p.x, p.y) ? "pointer" : "default";
+    this.view.app.canvas.style.cursor = this.view.commanderAt(p.sx, p.sy) >= 0 ? "pointer"
+      : this.commanders.map.selected !== null ? "crosshair" : this.hover !== null || this.hoverContact !== null || this.nearGeneral(p.x, p.y) ? "pointer" : "default";
     if (p.x >= 0 && p.y >= 0 && p.x <= this.info.map.width && p.y <= this.info.map.height) {
       const g = this.ownGeneral();
       this.hud.cursor(
         `${terrainName(this.info.map, p.x, p.y)} · elevation ${this.view.heights.at(p.x, p.y).toFixed(0)} m · ${(Math.hypot(p.x - g.x, p.y - g.y) / 1000).toFixed(2)} km from your general`,
       );
-    }
+    } else this.hud.cursor("");
     if (this.draggingGeneral) {
       this.generalDragTo = { x: p.x, y: p.y };
       this.generals[this.viewer * 3] = p.x;
@@ -510,6 +571,7 @@ export class Controller {
       return;
     }
     if (this.panning && !this.panning.moved && e.button === 0) {
+      if (this.commanders.map.selected !== null) this.commanders.point(this.local(e));
       this.selected.clear();
       this.generalSelected = false;
       this.inspect = null;
@@ -550,7 +612,10 @@ export class Controller {
   }
 
   private keyDown(e: KeyboardEvent) {
-    if ((e.target as HTMLElement)?.tagName === "INPUT") return;
+    if (e.key === "Escape") this.commanders.close();
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    if (this.commanders.map.selected !== null && e.key === "Enter") return;
+    if (e.target instanceof HTMLButtonElement && e.key === "Enter") return;
     const k = e.key.toLowerCase();
     if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
       this.keys.add(k);
@@ -575,6 +640,7 @@ export class Controller {
         this.nextFormation();
         break;
       case "g":
+        this.commanders.close();
         this.selected.clear();
         this.generalSelected = true;
         break;
@@ -604,6 +670,30 @@ export class Controller {
       const now = known.indexOf(this.curr.get(i, "form"));
       this.send({ type: "Form", unit: this.info.units[i].id, formation: known[(now + 1) % known.length] });
     }
+  }
+
+  private layoutSet = false;
+
+  /** Snapshot only the first friendly picture. Templates issue ordinary commands. */
+  private bindLayouts() {
+    this.layoutSet = true;
+    const start = this.curr;
+    const zone = this.info.sides[this.viewer].deploy_zone;
+    const center = (zone.min.x + zone.max.x) / 2;
+    const general = this.ownGeneral();
+    const arrange = (compact: boolean) => {
+      if (!this.deploying) return;
+      this.send({ type: "MoveGeneral", to: general });
+      this.info.units.forEach((u, i) => {
+        const x = start.get(i, "x");
+        const pos = { x: compact && !u.tags.includes("mounted") ? center + (x - center) * 0.7 : x, y: start.get(i, "y") };
+        const facing = { x: start.get(i, "fx"), y: start.get(i, "fy") };
+        this.send({ type: "Deploy", unit: u.id, pos, facing });
+        if (u.formations.length) this.send({ type: "Form", unit: u.id, formation: u.formations[0] });
+      });
+    };
+    document.getElementById("original")!.onclick = () => arrange(false);
+    document.getElementById("compact")!.onclick = () => arrange(true);
   }
 
   private rotateSelected(angle: number) {

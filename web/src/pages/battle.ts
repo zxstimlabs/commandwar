@@ -2,6 +2,9 @@
 // or &spectate (AI on both sides). The menu builds these links with battleUrl().
 import "../theme.css";
 import "../style.css";
+import "../table.css";
+import "../commanders.css";
+import { prepareTable } from "../view/table";
 import { PACKS } from "../battles";
 import { Controller } from "../controller";
 import { Hud } from "../hud";
@@ -23,8 +26,9 @@ worker.onmessage = async (e: MessageEvent<FromWorker>) => {
     const { info } = msg;
     document.title = `${info.name} · CommandWar`;
     const hud = new Hud(info.name, info.era, info.description, info.army_breaks_below);
-    const view = await BattleView.create(document.getElementById("map")!, info, viewer, msg.unitFields, msg.contactFields, msg.courierFields);
-    controller = new Controller(view, worker, info, viewer, hud);
+    const table = await prepareTable(msg.def, viewer);
+    const view = await BattleView.create(document.getElementById("map")!, info, viewer, msg.unitFields, msg.contactFields, msg.courierFields, table);
+    controller = new Controller(view, worker, info, viewer, hud, msg.leaderFields, spectate);
     document.getElementById("loading")?.remove();
     hud.log(0, `${info.name}. Seed ${seed}.`, "quiet");
     return;

@@ -58,6 +58,49 @@
           <p id="briefing" class="briefing"></p>
         </section>
         <section id="army"></section>
+        <section id="commands" hidden>
+          <h3>Commanders</h3>
+          <div id="roster"></div>
+          <form id="directive" hidden>
+            <p id="report" class="dim"></p>
+            <label>Task<select id="task"></select></label>
+            <button id="objective" type="button">Pick a point on the map</button>
+            <label>Start<select id="trigger">
+              <option value="">On receipt</option>
+              <option value="Signal">On signal</option>
+              <option value="At">At battle minute</option>
+              <option value="EnemyNear">Enemy nearby</option>
+            </select></label>
+            <label hidden>Signal<select id="call"></select></label>
+            <label hidden>Battle minute<input id="minute" type="number" min="1" value="5" required /></label>
+            <label hidden>Radius (m)<input id="radius" type="number" min="1" value="300" required /></label>
+            <button id="watch-point" type="button" hidden>Watch the objective</button>
+            <p id="trigger-help" class="dim"></p>
+            <div class="send-row">
+              <button type="button" id="cancel-directive">Cancel</button>
+              <button class="primary" id="send-directive" disabled>Give directive</button>
+            </div>
+          </form>
+          <div id="signals" hidden>
+            <h3>Signals</h3>
+            <div id="calls"></div>
+          </div>
+          <p id="command-news" role="status"></p>
+        </section>
+        <section id="planning" hidden>
+          <h3>Deployment</h3>
+          <p>Drag blocks and your flag inside the marked area. Shift-drag to select a group.</p>
+          <div class="choices">
+            <button id="original" title="Restore starting positions and formations"></button>
+            <button id="compact" title="Bring the centre closer together">Close ranks</button>
+          </div>
+          <p class="dim">Select a block to turn it or change formation. Right-click to set its opening order.</p>
+          <div class="choices">
+            <button id="left" title="Turn left (Q)">↶ Q</button>
+            <button id="right" title="Turn right (E)">↷ E</button>
+            <button id="form" title="Next formation (R)">Formation · R</button>
+          </div>
+        </section>
         <section id="selection"></section>
         <section id="help">
           <button id="help-toggle" class="link">Controls</button>

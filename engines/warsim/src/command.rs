@@ -272,6 +272,9 @@ impl World {
         }
         // With the clock stopped there is no next tick to refresh the
         // planning map after changing formation or giving opening orders.
+        if self.phase == Phase::Deployment && matches!(cmd, Command::Form { .. } | Command::Order { .. }) {
+            self.update_spotting();
+        }
         Ok(events)
     }
 

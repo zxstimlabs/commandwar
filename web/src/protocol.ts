@@ -1,4 +1,5 @@
 // Messages between the UI thread and the simulation worker.
+import type { BattleDef } from "./battles";
 import type { BattleInfo } from "./generated/BattleInfo";
 import type { Command } from "./generated/Command";
 import type { Event } from "./generated/Event";
@@ -30,6 +31,8 @@ export interface Frame {
   units: Float32Array;
   /** The viewer's enemy contacts. */
   contacts: Float32Array;
+  /** General's last reports, one row per entry in BattleInfo.leaders. */
+  leaders: Float32Array;
   couriers: Float32Array;
   generals: Float32Array;
   events: Event[];
@@ -39,7 +42,7 @@ export interface Frame {
 }
 
 export type FromWorker =
-  | { type: "ready"; info: BattleInfo; unitFields: string[]; contactFields: string[]; courierFields: string[] }
+  | { type: "ready"; def: BattleDef; info: BattleInfo; unitFields: string[]; leaderFields: string[]; contactFields: string[]; courierFields: string[] }
   | Frame
   | { type: "rejected"; command: Command; reason: string }
   | { type: "error"; message: string };
