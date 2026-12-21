@@ -1,16 +1,19 @@
-import sand from "./sand.jpg";
-import clay from "./clay.jpg";
-import paper from "./paper.jpg";
+import greece from "./greece.jpg";
+import rome from "./rome.jpg";
+import medieval from "./medieval.jpg";
 import table from "./table.jpg";
+import worldWars from "./world-wars.jpg";
 import modern from "./modern.jpg";
 
 export type MapStyle = "papyrus" | "paper";
 
+// Keep the first slide in sync with the high-priority image in index.html.
 const eras = [
-  { name: "Prehistoric Warfare", period: "Before 3000 BC", src: sand },
-  { name: "Bronze Age", period: "c. 3000 – 1200 BC", src: clay },
-  { name: "Medieval Warfare", period: "c. 500 – 1500", src: paper },
+  { name: "Bronze Age Greece", period: "c. 3000 – 1100 BC", src: greece },
+  { name: "Ancient Rome", period: "753 BC – AD 476", src: rome },
+  { name: "Medieval Warfare", period: "c. 500 – 1500", src: medieval },
   { name: "Napoleonic Wars", period: "1803 – 1815", src: table },
+  { name: "World Wars I & II", period: "1914–18 · 1939–45", src: worldWars },
   { name: "Modern Warfare", period: "21st century", src: modern },
 ];
 
@@ -23,7 +26,7 @@ export function initTheatre() {
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   let paused = motion.matches;
   let inPanel = false;
-  let index = eras.findIndex((era) => era.src === table);
+  let index = 0;
   let timer = 0;
   let request = 0;
 
@@ -91,7 +94,7 @@ export function initTheatre() {
 
   return (open: boolean, style?: MapStyle) => {
     inPanel = open;
-    void show(style ? (style === "paper" ? table : paper) : eras[index].src);
+    void show(style ? (style === "paper" ? table : rome) : eras[index].src);
     schedule();
   };
 }

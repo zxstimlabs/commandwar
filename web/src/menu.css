@@ -555,6 +555,7 @@ body.ready #status {
   #tools button { width: 36px; height: 36px; padding: 8px; }
   #atlas { left: 50%; top: calc(40dvh - 102px); bottom: auto; }
   #period { font-size: 10px; }
+  .timeline button { width: min(40px, 11vw); }
   #era { font-size: 23px; margin: 0; }
   footer { bottom: 0; height: 65px; background: #000; gap: 12px; font-size: 12px; }
   footer span { padding-right: 12px; }
