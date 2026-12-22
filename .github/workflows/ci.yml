@@ -1,11 +1,16 @@
 # Every push and pull request: lint and test the Rust workspace (WarComputer,
 # WarSim, WarBrain), build the WebAssembly and the site, and dry-run the deploy.
-# Pushes to main then deploy the site to the commandwar Worker on Cloudflare.
+# A push to one of the three long-lived branches then deploys its own site:
 #
-# Only the deploy job can read the Cloudflare token. It is an environment secret
-# of `production`, which only main may deploy to, so pull requests and other
-# branches never see it. The deploy job runs no project code and uses only
-# actions pinned to a commit.
+#   develop   everyday work       develop.commandwar.com   Worker commandwar-develop
+#   beta      for testers         beta.commandwar.com      Worker commandwar-beta
+#   main      the release         commandwar.com           Worker commandwar
+#
+# Only the deploy job can read the Cloudflare token. It is a secret of the
+# branch's GitHub environment (develop, beta or production), and each
+# environment admits only its own branch, so pull requests and other branches
+# never see it. The deploy job runs no project code and uses only actions pinned
+# to a commit.
 #
 # Caches stay small: only main saves them (pull requests reuse main's), the Rust
 # cache keeps compiled dependencies but not our own crates, and the toolchain
@@ -14,7 +19,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [develop, beta, main]
   pull_request:
 
 permissions:
@@ -36,6 +41,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ON_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      # Pushes to develop, beta and main (the only branches pushes run on) deploy.
+      DEPLOYS: ${{ github.event_name == 'push' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -110,11 +117,14 @@ jobs:
         run: bun run build
 
       # --- Deploy check -----------------------------------------------------
-      - name: Check the deploy (no upload)
+      - name: Check the deploy to each site (no upload)
         working-directory: web
-        run: bunx cf workers versions create ./dist --dry-run
+        run: |
+          for site in production beta develop; do
+            bunx cf workers versions create ./dist --dry-run --mode "$site"
+          done
       - name: Keep the site for the deploy job
-        if: env.ON_MAIN == 'true'
+        if: env.DEPLOYS == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: site
@@ -125,17 +135,21 @@ jobs:
   deploy:
     name: Deploy to Cloudflare
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    # main deploys to production; develop and beta to the environments of the
+    # same name. The mode picks the Worker in web/cloudflare.config.ts.
     environment:
-      name: production
-      url: https://commandwar.com
+      name: ${{ github.ref_name == 'main' && 'production' || github.ref_name }}
+      url: ${{ github.ref_name == 'main' && 'https://commandwar.com' || format('https://{0}.commandwar.com', github.ref_name) }}
     env:
       HAS_CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+      SITE: ${{ github.ref_name == 'main' && 'production' || github.ref_name }}
+      WORKER: ${{ github.ref_name == 'main' && 'commandwar' || format('commandwar-{0}', github.ref_name) }}
     steps:
       - name: Explain a skipped deploy
         if: env.HAS_CLOUDFLARE_TOKEN != 'true'
-        run: echo "::warning::Not deployed. Add the CLOUDFLARE_API_TOKEN secret to the production environment to deploy from CI."
+        run: echo "::warning::Not deployed. Add the CLOUDFLARE_API_TOKEN secret to the $SITE environment to deploy from CI."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.HAS_CLOUDFLARE_TOKEN == 'true'
         with:
@@ -159,17 +173,18 @@ jobs:
           name: site
           path: web/dist
       # Uploads a new version and sends all traffic to it, leaving the custom
-      # domains alone, so the token needs only the Editor role on this one
-      # Worker. Change domains from a maintainer's machine with `bun run deploy`.
+      # domains alone, so the token needs only the Editor role on the branch's
+      # Worker. Change domains from a maintainer's machine with `bun run deploy`
+      # (or deploy:beta, deploy:develop).
       - name: Deploy
         if: env.HAS_CLOUDFLARE_TOKEN == 'true'
         working-directory: web
         run: |
           set -o pipefail
-          bunx cf workers versions create ./dist --message "${GITHUB_SHA::7}" 2>&1 | tee "$RUNNER_TEMP/upload.log"
+          bunx cf workers versions create ./dist --mode "$SITE" --message "${GITHUB_SHA::7}" 2>&1 | tee "$RUNNER_TEMP/upload.log"
           version=$(grep -oE 'Worker Version ID: [0-9a-f-]{36}' "$RUNNER_TEMP/upload.log" | grep -oE '[0-9a-f-]{36}$')
           if [ -z "$version" ]; then echo "::error::No version ID in the upload output"; exit 1; fi
-          bunx cf workers deployments create --worker commandwar --strategy percentage \
+          bunx cf workers deployments create --worker "$WORKER" --strategy percentage \
             --versions "[{\"version_id\":\"$version\",\"percentage\":100}]"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

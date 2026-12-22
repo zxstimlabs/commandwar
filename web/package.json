@@ -13,7 +13,9 @@
     "build": "bun run wasm && tsc --noEmit && vite build",
     "preview": "vite preview",
     "check": "tsc --noEmit",
-    "deploy": "cf deploy ./dist"
+    "deploy": "cf deploy ./dist",
+    "deploy:beta": "cf deploy ./dist --mode beta",
+    "deploy:develop": "cf deploy ./dist --mode develop"
   },
   "dependencies": {
     "pixi.js": "^8.23.0"

@@ -27,6 +27,18 @@ cd web && bun install
 bun run dev                # the game at http://localhost:5173
 ```
 
+## Branches
+
+| Branch | For | Site |
+| --- | --- | --- |
+| `develop` | Everyday work. Open pull requests against it. | [develop.commandwar.com](https://develop.commandwar.com) |
+| `beta` | Testers try what is coming in the next release. | [beta.commandwar.com](https://beta.commandwar.com) |
+| `main` | The release. | [commandwar.com](https://commandwar.com) |
+
+Work moves one way, from `develop` to `beta` to `main`, and each push deploys
+its branch's site. Maintainers promote `develop` to `beta` when a batch is ready
+for testers, and `beta` to `main` once it has been tested.
+
 ## Checks your pull request must pass
 
 CI runs these on every pull request. Run them before you push:
