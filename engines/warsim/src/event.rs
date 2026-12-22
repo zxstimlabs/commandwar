@@ -112,6 +112,12 @@ pub enum Event {
         winner: Option<SideId>,
         reason: EndReason,
     },
+    /// A pack's hooks failed and are off for the rest of the battle: a notice
+    /// for the pack's author, the same on every machine.
+    HookStopped {
+        pack: String,
+        why: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

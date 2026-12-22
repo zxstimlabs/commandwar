@@ -485,6 +485,10 @@ pub struct Era {
     pub ground: Vec<GroundCover>,
     /// The ground covers' keys, for modifiers.
     pub ground_keys: Vec<String>,
+    /// The packs' hooks, in pack order. Not a section: see
+    /// `World::load_with_hooks`.
+    #[serde(default)]
+    pub hooks: Vec<crate::hooks::Hook>,
 }
 
 /// The War Pack sections an era is made from, parsed but not yet checked.
@@ -774,6 +778,7 @@ impl Era {
             weather: skies,
             ground: covers,
             ground_keys,
+            hooks: Vec::new(),
         })
     }
 

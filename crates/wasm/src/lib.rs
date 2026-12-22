@@ -417,7 +417,9 @@ impl Battle {
                 Event::SideReady { .. }
                 | Event::BattleStarted
                 | Event::BattleEnded { .. }
-                | Event::WeatherChanged { .. } => true,
+                | Event::WeatherChanged { .. }
+                // A notice for the pack's author, which tells no one anything.
+                | Event::HookStopped { .. } => true,
                 // His own messages, not his commanders'.
                 Event::OrderSent { side, by, .. }
                 | Event::OrderNotSent { side, by, .. }

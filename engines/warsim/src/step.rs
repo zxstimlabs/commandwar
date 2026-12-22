@@ -116,6 +116,7 @@ impl World {
         self.update_morale(&mut events);
         self.send_reports();
         self.react(&events);
+        self.run_hooks(&mut events);
         self.check_end(&mut events);
         events
     }

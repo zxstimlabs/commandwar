@@ -81,7 +81,7 @@ pub fn check(files: &BTreeMap<String, String>, art: &BTreeSet<String>, fight: bo
     let mut broken: BTreeSet<String> = BTreeSet::new();
     for b in battles(&library) {
         let Ok(content) = library.resolve(&b.pack) else { continue };
-        match World::load(|s| content.section_ron(s), &b.id, 1) {
+        match World::load_with_hooks(|s| content.section_ron(s), &content.hooks, &b.id, 1) {
             Ok(world) => loaded.push((b, content, world)),
             Err(e) => {
                 for p in &e.0 {

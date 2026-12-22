@@ -45,7 +45,7 @@ pub fn load_world(library: &Library, id: &str, seed: u64) -> Result<World, Strin
         many => return Err(format!("more than one pack has a scenario named {id}: {}", many.join(", "))),
     };
     let content = library.resolve(&pack).map_err(|e| e.to_string())?;
-    World::load(|s| content.section_ron(s), id, seed).map_err(|e| format!("{pack}: {e}"))
+    World::load_with_hooks(|s| content.section_ron(s), &content.hooks, id, seed).map_err(|e| format!("{pack}: {e}"))
 }
 
 /// One accepted command, for replays.

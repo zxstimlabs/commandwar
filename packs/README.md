@@ -28,6 +28,7 @@ A pack is a folder with a manifest, `pack.ron`, and the content files it lists:
     depends: ["roman"],         // packs this one builds on, loaded first
     files: ["battle.ron"],      // content files, merged in this order
     experimental: false,        // true while it is unbalanced or unfinished
+    // hooks: "hooks.wasm",     // the pack's own code, if any: see Hooks below
 )
 ```
 
@@ -104,8 +105,72 @@ reactions: {
 ```
 
 Reactions fire after everything else in the second that set them off, and what
-they do sets off nothing more until the next second. Rules that data can't
-express will come as hooks: code a pack carries (see the spec, section 5.5).
+they do sets off nothing more until the next second.
+
+## Hooks
+
+Rules that data can't express go in code: a WebAssembly module the pack names
+in its manifest, `hooks: "hooks.wasm"`. The engine calls `on_event` for each
+event reactions see and `on_minute` once a minute. The hook reads the battle
+through calls from module `cw` and gives effects, as a reaction does. The list
+of calls and the rules (no floating point, a budget of work per call, 16 numbers
+kept between calls) are in `engines/warsim/src/hooks.rs` and the spec, section
+5.5. A hook that fails is switched off for the rest of the battle, with a
+`HookStopped` event saying why; `cw-cli --check` reports a module that can't
+load.
+
+Any language that compiles to WebAssembly without floating point will do. In
+Rust, elephants that break trample their own side (slot 0 counts how often):
+
+```rust
+#![no_std]
+
+#[link(wasm_import_module = "cw")]
+unsafe extern "C" {
+    fn blocks() -> i32;
+    fn side(b: i32) -> i32;
+    fn state(b: i32) -> i32;
+    fn distance(a: i32, b: i32) -> i64;
+    fn tagged(b: i32, tag: *const u8, len: i32) -> i32;
+    fn add_disorder(b: i32, v: i64);
+    fn add_morale(b: i32, v: i64);
+    fn get(slot: i32) -> i64;
+    fn set(slot: i32, v: i64);
+}
+
+const ONE: i64 = 1 << 32;
+const ROUTS: i32 = 0;
+const LOST: i32 = 4;
+
+fn has(b: i32, tag: &str) -> bool {
+    unsafe { tagged(b, tag.as_ptr(), tag.len() as i32) == 1 }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn on_event(event: i32, subject: i32, _target: i32) {
+    if event != ROUTS || !has(subject, "elephant") {
+        return;
+    }
+    unsafe {
+        set(0, get(0) + 1);
+        for b in 0..blocks() {
+            if b != subject && side(b) == side(subject) && state(b) != LOST && distance(b, subject) <= 150 * ONE {
+                add_disorder(b, ONE / 2);
+                add_morale(b, -ONE / 10);
+            }
+        }
+    }
+}
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    core::arch::wasm32::unreachable()
+}
+```
+
+Build it as a `cdylib` with `panic = "abort"` in the release profile, with
+`cargo build --release --target wasm32-unknown-unknown`, and copy the `.wasm`
+into the pack. This one is about 1 KB.
 
 `links` are the ways orders travel. A messenger has a `speed` and a `base_delay`
 and can be taken on the road (`capture_risk`, near enemy blocks); an `instant`

@@ -12,9 +12,14 @@ cw-math = { version = "0.1.0", path = "../../crates/math" }
 ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive", "rc"] }
 ts-rs = { version = "12.0.1", optional = true }
+# Runs War Packs' hooks. An interpreter, so every front-end runs them alike;
+# no floating point, no SIMD, no memory64.
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "stable", "validate", "auto-dispatch"] }
 
 [dev-dependencies]
 cw-pack = { version = "0.1.0", path = "../../crates/pack" }
+# Hooks for tests, written as WebAssembly text.
+wat = "1.264.0"
 
 [features]
 # Export TypeScript types for the web front-end (cargo test --features ts).

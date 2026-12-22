@@ -14,7 +14,12 @@
 //! ```text
 //! packs/<id>/pack.ron     the manifest
 //! packs/<id>/*.ron        content files listed in the manifest
+//! packs/<id>/hooks.wasm   the pack's hooks, if the manifest names them
 //! ```
+//!
+//! Files reach a library as text, keyed by path, so a front-end can pass them as
+//! one JSON object. A binary file (a `.wasm` module) travels as base64 text: see
+//! [`encode_binary`].
 //!
 //! Each content file is one unnamed struct whose fields are sections:
 //!
@@ -77,6 +82,9 @@ pub struct Manifest {
     pub files: Vec<String>,
     /// Not balanced or finished yet; front-ends may list it separately.
     pub experimental: bool,
+    /// The pack's hooks: a WebAssembly module, relative to the pack's folder.
+    /// Empty if it has none.
+    pub hooks: String,
 }
 
 impl Manifest {
@@ -108,8 +116,18 @@ impl Manifest {
             Node::Struct { fields, .. } => fields.as_slice(),
             _ => &[],
         } {
-            const KNOWN: [&str; 9] =
-                ["id", "name", "version", "description", "authors", "license", "depends", "files", "experimental"];
+            const KNOWN: [&str; 10] = [
+                "id",
+                "name",
+                "version",
+                "description",
+                "authors",
+                "license",
+                "depends",
+                "files",
+                "experimental",
+                "hooks",
+            ];
             if !KNOWN.contains(&field.as_str()) {
                 return Err(PackError(format!("{path}: unknown field `{field}`")));
             }
@@ -124,6 +142,7 @@ impl Manifest {
             depends: list("depends")?,
             files: list("files")?,
             experimental,
+            hooks: text("hooks", false)?,
         })
     }
 }
@@ -133,6 +152,8 @@ struct Pack {
     manifest: Manifest,
     /// The pack's own files, merged (no dependencies).
     own: Node,
+    /// Its hooks module, if it has one.
+    hooks: Option<Vec<u8>>,
 }
 
 impl Pack {
@@ -162,7 +183,23 @@ impl Pack {
                 Err(e) => problems.push(syntax(&file_path, src, &e)),
             }
         }
-        if problems.is_empty() { Ok(Pack { manifest, own }) } else { Err(problems) }
+        let mut hooks = None;
+        if !manifest.hooks.is_empty() {
+            let file_path = format!("{dir}/{}", manifest.hooks);
+            match files.get(&file_path) {
+                _ if !manifest.hooks.ends_with(".wasm") => {
+                    problems.push(PackError(format!("{path}: hooks must name a WebAssembly module (.wasm)")))
+                }
+                None => problems.push(PackError(format!("{path}: hooks {}, which does not exist", manifest.hooks))),
+                Some(text) => match decode_binary(text) {
+                    Some(bytes) => hooks = Some(bytes),
+                    None => {
+                        problems.push(PackError(format!("{file_path}: a binary file must reach the library as base64")))
+                    }
+                },
+            }
+        }
+        if problems.is_empty() { Ok(Pack { manifest, own, hooks }) } else { Err(problems) }
     }
 }
 
@@ -263,7 +300,11 @@ impl Library {
 
     /// A pack's own content, without what it builds on.
     pub fn own(&self, id: &str) -> Option<Content> {
-        self.packs.get(id).map(|p| Content { root: p.own.clone(), packs: vec![id.to_string()] })
+        self.packs.get(id).map(|p| Content {
+            root: p.own.clone(),
+            packs: vec![id.to_string()],
+            hooks: p.hooks.iter().map(|h| (id.to_string(), h.clone())).collect(),
+        })
     }
 
     /// Packs whose own content defines `key` in the map section `section`, such as
@@ -283,10 +324,14 @@ impl Library {
     pub fn resolve(&self, id: &str) -> Result<Content, PackError> {
         let order = self.order(id)?;
         let mut root = Node::Struct { name: None, fields: Vec::new() };
+        let mut hooks = Vec::new();
         for pack in &order {
             root.merge(self.packs[pack].own.clone());
+            if let Some(h) = &self.packs[pack].hooks {
+                hooks.push((pack.clone(), h.clone()));
+            }
         }
-        Ok(Content { root, packs: order })
+        Ok(Content { root, packs: order, hooks })
     }
 
     /// `id` and its dependencies, dependencies first, each once.
@@ -323,6 +368,9 @@ pub struct Content {
     root: Node,
     /// The packs merged, in order.
     pub packs: Vec<String>,
+    /// The hooks modules of those packs that have one, by pack, in the same
+    /// order. Unlike sections they don't merge: each pack's hooks run.
+    pub hooks: Vec<(String, Vec<u8>)>,
 }
 
 impl Content {
@@ -362,8 +410,9 @@ impl Content {
     }
 }
 
-/// Reads every file under `root` that a library can use (RON files), keyed as
-/// [`Library::new`] expects. For hosts with a file system.
+/// Reads every file under `root` that a library can use, keyed as
+/// [`Library::new`] expects: RON files as text, WebAssembly modules as base64.
+/// For hosts with a file system.
 pub fn read_dir(root: &std::path::Path) -> Result<BTreeMap<String, String>, PackError> {
     fn walk(
         root: &std::path::Path,
@@ -376,10 +425,14 @@ pub fn read_dir(root: &std::path::Path) -> Result<BTreeMap<String, String>, Pack
         for path in paths {
             if path.is_dir() {
                 walk(root, &path, out)?;
-            } else if path.extension().is_some_and(|e| e == "ron") {
+            } else if let Some(ext @ ("ron" | "wasm")) = path.extension().and_then(|e| e.to_str()) {
                 let rel = path.strip_prefix(root).map_err(|e| PackError(e.to_string()))?;
                 let key = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
-                let text = std::fs::read_to_string(&path).map_err(|e| PackError(format!("{}: {e}", path.display())))?;
+                let failed = |e: std::io::Error| PackError(format!("{}: {e}", path.display()));
+                let text = match ext {
+                    "ron" => std::fs::read_to_string(&path).map_err(failed)?,
+                    _ => encode_binary(&std::fs::read(&path).map_err(failed)?),
+                };
                 out.insert(key, text);
             }
         }
@@ -388,6 +441,43 @@ pub fn read_dir(root: &std::path::Path) -> Result<BTreeMap<String, String>, Pack
     let mut out = BTreeMap::new();
     walk(root, root, &mut out)?;
     Ok(out)
+}
+
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// A binary pack file as the text a library takes: standard base64, padded.
+pub fn encode_binary(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            out.push(if i <= chunk.len() { BASE64[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
+/// The bytes [`encode_binary`] made, or `None` if `text` isn't base64.
+/// Whitespace is ignored.
+pub fn decode_binary(text: &str) -> Option<Vec<u8>> {
+    let digits: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if !digits.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(digits.len() / 4 * 3);
+    for (q, quad) in digits.chunks(4).enumerate() {
+        let pad = quad.iter().rev().take_while(|&&b| b == b'=').count();
+        if pad > 2 || (pad > 0 && q + 1 != digits.len() / 4) {
+            return None;
+        }
+        let mut n = 0u32;
+        for &b in &quad[..4 - pad] {
+            n = n << 6 | BASE64.iter().position(|&c| c == b)? as u32;
+        }
+        n <<= 6 * pad as u32;
+        out.extend_from_slice(&n.to_be_bytes()[1..4 - pad]);
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -453,6 +543,41 @@ mod tests {
                 .contains("unknown field `colour`")
         );
         assert!(Library::default().resolve("nothing").unwrap_err().0.contains("no pack named nothing"));
+    }
+
+    #[test]
+    fn binary_files_travel_as_base64() {
+        for bytes in [&b""[..], b"\0", b"as", b"asm", b"\0asm\x01\0\0\0", &[255, 254, 253, 0, 1]] {
+            assert_eq!(decode_binary(&encode_binary(bytes)).as_deref(), Some(bytes));
+        }
+        assert_eq!(encode_binary(b"\0asm"), "AGFzbQ==");
+        assert_eq!(decode_binary("AGFz\nbQ==").unwrap(), b"\0asm");
+        for bad in ["AGFzbQ=", "AG=zbQ==", "AGFz!Q==", "A==="] {
+            assert_eq!(decode_binary(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_pack_carries_its_hooks_and_each_pack_keeps_its_own() {
+        let hooked = |id: &str, depends: &[&str]| {
+            manifest(id, depends, &[]).replace("files: [])", r#"files: [], hooks: "hooks.wasm")"#)
+        };
+        let (era, battle) = (hooked("era", &[]), hooked("battle", &["era"]));
+        let lib = Library::new(&files(&[
+            ("era/pack.ron", &era),
+            ("era/hooks.wasm", &encode_binary(b"\0asm era")),
+            ("battle/pack.ron", &battle),
+            ("battle/hooks.wasm", &encode_binary(b"\0asm battle")),
+        ]))
+        .unwrap();
+        let content = lib.resolve("battle").unwrap();
+        assert_eq!(content.hooks, [("era".into(), b"\0asm era".to_vec()), ("battle".into(), b"\0asm battle".to_vec())]);
+        assert_eq!(lib.own("battle").unwrap().hooks.len(), 1);
+        let err = |list: &[(&str, &str)]| Library::new(&files(list)).unwrap_err().0;
+        assert!(err(&[("era/pack.ron", &era)]).contains("hooks hooks.wasm, which does not exist"));
+        assert!(err(&[("era/pack.ron", &era), ("era/hooks.wasm", "\0asm")]).contains("as base64"));
+        let ron = era.replace("hooks.wasm", "hooks.ron");
+        assert!(err(&[("era/pack.ron", &ron), ("era/hooks.ron", "()")]).contains("WebAssembly module (.wasm)"));
     }
 
     #[test]

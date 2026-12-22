@@ -307,26 +307,38 @@ reactions: {
 
 #### Hooks
 
-A pack may carry a WebAssembly module for rules beyond data. The engine runs it
-in an interpreter compiled into WarSim, so the web, the desktop build and any
-other front-end run it identically.
+A pack may carry a WebAssembly module for rules beyond data, named in its
+manifest (`hooks: "hooks.wasm"`). The engine runs it in an interpreter compiled
+into WarSim (wasmi), so the web, the desktop build and any other front-end run
+it identically. The full list of calls is in `engines/warsim/src/hooks.rs`; a
+worked example is in `packs/README.md`.
 
-- **Hook points** in the first set: when a reaction's event happens
-  (`on_event`), and once a minute of battle time (`on_minute`).
+- **Hook points** in the first set: `on_event(event, subject, target)` for each
+  of the reactions' events (0 routs, 1 charges, 2 lost, 3 weather turns), and
+  `on_minute(minute)` once a minute of battle time.
 - **What a hook sees:** a read-only view of the battle through calls the engine
-  provides: each block's side, tags, position, men, morale, disorder, fatigue and
-  state, the weather, the ground and the time.
-- **What a hook does:** it returns effects in the reactions' vocabulary. It
-  never changes the battle itself, so the engine keeps its own rules whole.
-- **State:** a hook may keep a few bytes of its own between calls. They are
-  part of the battle: in the checksum, saves and replays.
+  provides: the time, and each block's side, state, men, position, distance to
+  another, morale, disorder, fatigue and tags; the weather and the ground.
+- **What a hook does:** it gives effects in the reactions' vocabulary
+  (`add_morale`, `add_disorder`, `add_fatigue`), applied when the call returns,
+  as a reaction's would. It never changes the battle itself, so the engine
+  keeps its own rules whole.
+- **State:** each call starts from the module as loaded. A hook keeps only 16
+  numbers of its own between calls (`get`, `set`). They are part of the battle:
+  in the checksum, saves and replays.
 - **Determinism:** modules that use floating point are refused when the pack
-  loads; numbers go as fixed point. Each call has a budget of work. A hook that
-  runs out is switched off for the rest of the battle, the same on every
-  machine, and the battle goes on.
-- **Order:** hooks run after reactions, in pack order (dependencies first).
+  loads; numbers go as fixed point, an `i64` with 32 bits after the point. Each
+  call may do 1,000,000 units of work (about one per instruction) and use 4 MiB
+  of memory. A call that runs out, traps, or asks after a block that doesn't
+  exist is undone, and the hook is switched off for the rest of the battle, the
+  same on every machine, with a `HookStopped` event saying why. The battle goes
+  on.
+- **Order:** hooks run after reactions, in pack order (dependencies first): each
+  pack's events in order, then its minute.
 - **Truth:** hooks see the truth, so what they decide reaches players only
   through the battle itself, never directly.
+- **Packs on the web** travel as text, so a pack's module travels as base64
+  (cw-pack's `encode_binary`).
 
 ## 6. WarSim: the battle
 

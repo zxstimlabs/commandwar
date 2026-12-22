@@ -23,6 +23,17 @@ lto = true
 codegen-units = 1
 opt-level = 3
 
+# The hooks interpreter, built small: it is most of the web engine's size, and
+# hooks are short.
+[profile.release.package.wasmi]
+opt-level = "z"
+[profile.release.package.wasmi_core]
+opt-level = "z"
+[profile.release.package.wasmi_ir]
+opt-level = "z"
+[profile.release.package.wasmparser]
+opt-level = "z"
+
 # Full debug info is most of target/. Line tables still give file:line in panics
 # and backtraces, at a fraction of the size.
 [profile.dev]

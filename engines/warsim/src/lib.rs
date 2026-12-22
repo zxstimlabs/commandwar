@@ -9,7 +9,8 @@
 //! side for WarBrain (`warbrain`) to read. It never depends on WarBrain.
 //!
 //! The contract with any host (web, desktop engine, CLI):
-//! - Load: `World::load(section, scenario, seed)`, from merged War Pack content.
+//! - Load: `World::load(section, scenario, seed)`, from merged War Pack content,
+//!   or `World::load_with_hooks` when the packs carry hooks (see [`hooks`]).
 //! - Input: `World::apply(side, &Command)` from a general, at any time;
 //!   `World::apply_as(post, &Command)` from one of his commanders.
 //! - Advance: `World::step()` runs one tick (`TICK_SECS` of battle time) and returns
@@ -24,6 +25,7 @@ pub mod data;
 mod directive;
 mod event;
 mod footprint;
+pub mod hooks;
 mod info;
 pub mod map;
 mod perception;
@@ -40,6 +42,7 @@ pub use data::{
 pub use directive::{Directive, Limit, Task, Trigger};
 pub use event::{EndReason, Event};
 pub use footprint::Footprint;
+pub use hooks::{Hook, HookState};
 pub use info::{
     BattleInfo, FormationInfo, GroundInfo, LeaderInfo, LinkInfo, MapInfo, SideInfo, SignalInfo, TypeInfo, UnitInfo,
     WeatherInfo, WeatherNow,

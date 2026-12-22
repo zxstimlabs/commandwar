@@ -336,6 +336,8 @@ pub struct World {
     pub weather_to_come: Vec<(u32, WeatherId)>,
     /// `conditions` with the weather's key and tags: what modifiers test.
     pub(crate) conditions_now: Vec<String>,
+    /// Each of the era's hooks' own state, indexed like `Era::hooks`.
+    pub hooks: Vec<crate::hooks::HookState>,
     pub sides: Vec<Side>,
     /// Indexed by `UnitId`. Units are never removed; see `Unit::gone`.
     pub units: Vec<Unit>,
@@ -360,7 +362,26 @@ impl World {
     /// returns one of the content's sections as RON text (see `cw-pack`); WarSim
     /// reads `rules`, `weapons`, `blocks`, `terrain` and `scenarios`.
     pub fn load(section: impl Fn(&str) -> Option<String>, scenario: &str, seed: u64) -> Result<World, LoadError> {
-        let era = Era::load(&section)?;
+        World::load_with_hooks(section, &[], scenario, seed)
+    }
+
+    /// Like [`World::load`], with the packs' hooks: each pack's WebAssembly
+    /// module, by pack, in pack order (cw-pack's `Content::hooks`).
+    pub fn load_with_hooks(
+        section: impl Fn(&str) -> Option<String>,
+        hooks: &[(String, Vec<u8>)],
+        scenario: &str,
+        seed: u64,
+    ) -> Result<World, LoadError> {
+        let mut era = Era::load(&section)?;
+        let mut problems = crate::data::Problems::default();
+        for (pack, wasm) in hooks {
+            match crate::hooks::Hook::new(pack, wasm) {
+                Ok(hook) => era.hooks.push(hook),
+                Err(e) => problems.add("hooks", pack, e),
+            }
+        }
+        problems.finish(())?;
         let scenarios: std::collections::BTreeMap<String, Box<ron::value::RawValue>> = crate::data::parse_ron(
             "scenarios",
             &section("scenarios").ok_or_else(|| LoadError::one("scenarios", None, "missing from the packs"))?,
@@ -378,6 +399,7 @@ impl World {
     }
 
     pub fn new(era: Era, scenario: Scenario, seed: u64) -> World {
+        let hooks = vec![Default::default(); era.hooks.len()];
         let mut map = scenario.map;
         map.obstruction = era.terrain.iter().map(|t| t.obstruction).collect();
         let def = scenario.def;
@@ -484,6 +506,7 @@ impl World {
             ground,
             weather_to_come,
             conditions_now,
+            hooks,
             sides,
             units,
             leaders,
@@ -847,6 +870,13 @@ impl World {
             for &(at, to) in &self.weather_to_come {
                 h.write_u64(u64::from(at) | u64::from(to.0) << 32);
             }
+        }
+        // None without hooks, so battles without them keep their checksums.
+        for hook in &self.hooks {
+            for &s in &hook.slots {
+                h.write_u64(s as u64);
+            }
+            h.write_u64(u64::from(hook.off) | 1 << 43);
         }
         h.write_u64(self.rng.fingerprint());
         h.finish()
