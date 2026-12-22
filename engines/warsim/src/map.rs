@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use cw_math::{Fx, Vec2};
 use serde::{Deserialize, Serialize};
 
-use crate::data::{LoadError, Rect, TerrainId};
+use crate::data::{LoadError, Problems, Rect, TerrainId};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Shape {
@@ -127,10 +127,12 @@ pub struct Map {
 }
 
 impl Map {
-    /// Builds the grids. `terrain` finds the id of a `terrain` key.
+    /// Builds the grids. `terrain` finds the id of a `terrain` key. Problems are
+    /// reported against the `scenarios` section, as the map is part of one.
     pub fn build(def: &MapDef, terrain: impl Fn(&str) -> Option<TerrainId>) -> Result<Map, LoadError> {
+        let wrong = |message: &str| LoadError::one("scenarios", None, format!("map: {message}"));
         if def.width <= Fx::ZERO || def.height <= Fx::ZERO || def.cell < Fx::from_int(5) {
-            return Err(LoadError("map: width and height must be positive and cell at least 5 m".into()));
+            return Err(wrong("width and height must be positive and cell at least 5 m"));
         }
         let ceil_div = |len: Fx| -> i64 {
             let q = len / def.cell;
@@ -138,13 +140,23 @@ impl Map {
         };
         let (cols, rows) = (ceil_div(def.width), ceil_div(def.height));
         if cols * rows > 1_000_000 {
-            return Err(LoadError("map: too many cells; use a larger cell size".into()));
+            return Err(wrong("too many cells; use a larger cell size"));
         }
         let (cols, rows) = (cols as u32, rows as u32);
-        let kind = |key: &str| terrain(key).ok_or_else(|| LoadError(format!("map: unknown terrain {key}")));
-        let base_ground = kind(&def.base_ground)?;
-        let ground: Vec<(TerrainId, &Shape)> =
-            def.ground.iter().map(|g| Ok((kind(&g.kind)?, &g.shape))).collect::<Result<_, LoadError>>()?;
+        // Every unknown terrain kind, once each.
+        let mut problems = Problems::default();
+        let mut unknown: Vec<String> = Vec::new();
+        let mut kind = |key: &str| {
+            let id = terrain(key);
+            if id.is_none() && !unknown.iter().any(|k| k == key) {
+                unknown.push(key.to_string());
+                problems.section("scenarios", format!("map: unknown terrain {key}"));
+            }
+            id.unwrap_or(TerrainId(0))
+        };
+        let base_ground = kind(&def.base_ground);
+        let ground: Vec<(TerrainId, &Shape)> = def.ground.iter().map(|g| (kind(&g.kind), &g.shape)).collect();
+        problems.finish(())?;
 
         let mut heights = Vec::with_capacity(((cols + 1) * (rows + 1)) as usize);
         for j in 0..=rows {

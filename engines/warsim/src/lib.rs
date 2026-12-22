@@ -33,8 +33,8 @@ mod world;
 
 pub use command::{Command, CommandError};
 pub use data::{
-    Era, EraDef, Formation, FormationId, Jammer, Link, LinkId, LoadError, Rect, Scenario, Signal, SignalId, Terrain,
-    TerrainId, UnitType, UnitTypeId,
+    Era, EraDef, Formation, FormationId, Jammer, Link, LinkId, LoadError, Problem, Rect, Scenario, Signal, SignalId,
+    Terrain, TerrainId, UnitType, UnitTypeId,
 };
 pub use directive::{Directive, Limit, Task, Trigger};
 pub use event::{EndReason, Event};

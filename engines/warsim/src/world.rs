@@ -324,11 +324,17 @@ impl World {
         let era = Era::load(&section)?;
         let scenarios: std::collections::BTreeMap<String, Box<ron::value::RawValue>> = crate::data::parse_ron(
             "scenarios",
-            &section("scenarios").ok_or_else(|| LoadError("the packs have no `scenarios` section".into()))?,
+            &section("scenarios").ok_or_else(|| LoadError::one("scenarios", None, "missing from the packs"))?,
         )?;
-        let src = scenarios.get(scenario).ok_or_else(|| LoadError(format!("no scenario named {scenario}")))?;
-        let scenario = Scenario::from_ron(src.get_ron(), &era)
-            .map_err(|e| LoadError(format!("scenarios.{scenario}: {}", e.0.trim_start_matches("scenario: "))))?;
+        let src =
+            scenarios.get(scenario).ok_or_else(|| LoadError::one("scenarios", Some(scenario), "no such scenario"))?;
+        // The scenario's problems, against its own key.
+        let scenario = Scenario::from_ron(src.get_ron(), &era).map_err(|mut e| {
+            for p in &mut e.0 {
+                p.key.get_or_insert_with(|| scenario.to_string());
+            }
+            e
+        })?;
         Ok(World::new(era, scenario, seed))
     }
 

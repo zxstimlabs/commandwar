@@ -13,26 +13,104 @@ use warcomputer::{Rules, WeaponProfile};
 
 use crate::map::{Map, MapDef};
 
+/// Everything wrong with War Pack content: every problem found, not only the
+/// first, so an author can fix them all in one pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LoadError(pub String);
+pub struct LoadError(pub Vec<Problem>);
 
+/// One thing wrong with War Pack content, and where: a section, and the key in
+/// it when there is one. Hosts use these to name the pack and file at fault.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// Such as `blocks`, or `scenarios` for anything in a scenario.
+    pub section: String,
+    /// Such as `line_infantry`, or the scenario's key.
+    pub key: Option<String>,
+    pub message: String,
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.key {
+            Some(key) => write!(f, "{}.{key}: {}", self.section, self.message),
+            None => write!(f, "{}: {}", self.section, self.message),
+        }
+    }
+}
+
+/// One problem per line.
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        for (i, p) in self.0.iter().enumerate() {
+            if i > 0 {
+                f.write_str("\n")?;
+            }
+            write!(f, "{p}")?;
+        }
+        Ok(())
     }
 }
 
 impl std::error::Error for LoadError {}
 
-fn err<T>(msg: impl Into<String>) -> Result<T, LoadError> {
-    Err(LoadError(msg.into()))
+impl LoadError {
+    pub(crate) fn one(section: &str, key: Option<&str>, message: impl Into<String>) -> LoadError {
+        LoadError(vec![Problem { section: section.into(), key: key.map(Into::into), message: message.into() }])
+    }
 }
 
-pub(crate) fn parse_ron<T: serde::de::DeserializeOwned>(what: &str, src: &str) -> Result<T, LoadError> {
+/// Problems collected while checking, so one bad entry doesn't hide the rest.
+#[derive(Default)]
+pub(crate) struct Problems(Vec<Problem>);
+
+impl Problems {
+    /// A problem with entry `key` of `section`.
+    pub(crate) fn add(&mut self, section: &str, key: &str, message: impl Into<String>) {
+        self.0.push(Problem { section: section.into(), key: Some(key.into()), message: message.into() });
+    }
+
+    /// A problem with `section` as a whole.
+    pub(crate) fn section(&mut self, section: &str, message: impl Into<String>) {
+        self.0.push(Problem { section: section.into(), key: None, message: message.into() });
+    }
+
+    pub(crate) fn extend(&mut self, e: LoadError) {
+        self.0.extend(e.0);
+    }
+
+    /// `value` if nothing was wrong.
+    pub(crate) fn finish<T>(self, value: T) -> Result<T, LoadError> {
+        if self.0.is_empty() { Ok(value) } else { Err(LoadError(self.0)) }
+    }
+}
+
+pub(crate) fn parse_ron<T: serde::de::DeserializeOwned>(section: &str, src: &str) -> Result<T, LoadError> {
     ron::Options::default()
         .with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
         .from_str(src)
-        .map_err(|e| LoadError(format!("{what}: {e}")))
+        .map_err(|e| LoadError::one(section, None, e.to_string()))
+}
+
+/// A section of the content, parsed; empty and reported if it is required and
+/// missing, or if it doesn't parse.
+fn read_section<T: serde::de::DeserializeOwned + Default>(
+    section: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    required: bool,
+    problems: &mut Problems,
+) -> T {
+    match section(name) {
+        Some(src) => parse_ron(name, &src).unwrap_or_else(|e| {
+            problems.extend(e);
+            T::default()
+        }),
+        None => {
+            if required {
+                problems.section(name, "missing from the packs");
+            }
+            T::default()
+        }
+    }
 }
 
 /// A kind of ground, by its place in `Era::terrain`.
@@ -368,119 +446,123 @@ impl Era {
     /// `weapons`, `blocks` and `terrain` sections of merged War Pack content; `section` returns
     /// one as RON text.
     pub fn load(section: impl Fn(&str) -> Option<String>) -> Result<Era, LoadError> {
-        let need = |name: &str| section(name).ok_or_else(|| LoadError(format!("the packs have no `{name}` section")));
-        let rules = match section("rules") {
-            Some(src) => parse_ron("rules", &src)?,
-            None => Rules::default(),
+        let mut problems = Problems::default();
+        let def = EraDef {
+            rules: read_section(&section, "rules", false, &mut problems),
+            weapons: read_section(&section, "weapons", true, &mut problems),
+            blocks: read_section(&section, "blocks", true, &mut problems),
+            terrain: read_section(&section, "terrain", true, &mut problems),
+            formations: read_section(&section, "formations", false, &mut problems),
+            modifiers: read_section(&section, "modifiers", false, &mut problems),
+            links: read_section(&section, "links", false, &mut problems),
+            signals: read_section(&section, "signals", false, &mut problems),
         };
-        // A section left out is an empty map.
-        let map = |name: &str| section(name).unwrap_or_else(|| "{}".into());
-        Era::compile(EraDef {
-            rules,
-            weapons: parse_ron("weapons", &need("weapons")?)?,
-            blocks: parse_ron("blocks", &need("blocks")?)?,
-            terrain: parse_ron("terrain", &need("terrain")?)?,
-            formations: parse_ron("formations", &map("formations"))?,
-            modifiers: parse_ron("modifiers", &map("modifiers"))?,
-            links: parse_ron("links", &map("links"))?,
-            signals: parse_ron("signals", &map("signals"))?,
-        })
+        // A section that didn't read would make everything that names it look wrong.
+        problems.finish(())?;
+        Era::compile(def)
     }
 
     pub fn compile(def: EraDef) -> Result<Era, LoadError> {
         let EraDef { rules, weapons, blocks, terrain, formations, modifiers, mut links, signals } = def;
+        let mut problems = Problems::default();
         if links.is_empty() {
             links.insert("courier".into(), LinkDef { name: "Courier".into(), ..LinkDef::default() });
         }
         if links.len() > usize::from(u8::MAX) {
-            return err("links: at most 255");
+            problems.section("links", "at most 255");
         }
         for (key, l) in &links {
             let share = |v: Fx| v >= Fx::ZERO && v <= Fx::ONE;
             if (!l.instant && l.speed <= Fx::ZERO) || l.base_delay < Fx::ZERO || l.range.is_some_and(|r| r <= Fx::ZERO)
             {
-                return err(format!("link {key}: speed and range must be positive; base_delay can't be negative"));
+                problems.add("links", key, "speed and range must be positive; base_delay can't be negative");
             }
             if !share(l.capture_risk) || !share(l.jam_resist) {
-                return err(format!("link {key}: capture_risk and jam_resist must be in 0..1"));
+                problems.add("links", key, "capture_risk and jam_resist must be in 0..1");
             }
         }
         let link_keys: Vec<&String> = links.keys().collect();
-        let resolve_links = |owner: &str, keys: &[String]| -> Result<Vec<LinkId>, LoadError> {
+        // The links `keys` name, less unknown ones, which are reported against
+        // entry `key` of `section`.
+        let resolve_links = |problems: &mut Problems, section: &str, key: &str, keys: &[String]| -> Vec<LinkId> {
             keys.iter()
-                .map(|k| match link_keys.iter().position(|l| *l == k) {
-                    Some(i) => Ok(LinkId(i as u8)),
-                    None => err(format!("{owner}: unknown link {k}")),
+                .filter_map(|k| match link_keys.iter().position(|l| *l == k) {
+                    Some(i) => Some(LinkId(i as u8)),
+                    None => {
+                        problems.add(section, key, format!("unknown link {k}"));
+                        None
+                    }
                 })
                 .collect()
         };
-        let mut general_links = resolve_links("rules.command.links", &rules.command.links)?;
+        let mut general_links = resolve_links(&mut problems, "rules", "command.links", &rules.command.links);
         if general_links.is_empty() {
             general_links = (0..links.len()).map(|i| LinkId(i as u8)).collect();
         }
         if signals.len() > usize::from(u8::MAX) {
-            return err("signals: at most 255");
+            problems.section("signals", "at most 255");
         }
-        let signals = signals
-            .into_iter()
-            .map(|(key, s)| {
-                let link = resolve_links(&format!("signal {key}"), std::slice::from_ref(&s.link))?[0];
-                Ok(Signal { key, name: s.name, link })
-            })
-            .collect::<Result<Vec<_>, LoadError>>()?;
+        let mut signal_list = Vec::new();
+        for (key, s) in signals {
+            if let [link] = resolve_links(&mut problems, "signals", &key, std::slice::from_ref(&s.link))[..] {
+                signal_list.push(Signal { key, name: s.name, link });
+            }
+        }
         if formations.len() > usize::from(u8::MAX) {
-            return err("formations: at most 255");
+            problems.section("formations", "at most 255");
         }
         for (key, f) in &formations {
             if f.disorder < Fx::ZERO || f.disorder > Fx::ONE {
-                return err(format!("formation {key}: disorder must be in 0..1"));
+                problems.add("formations", key, "disorder must be in 0..1");
             }
             let positive = [f.frontage, f.depth, f.density].iter().all(|v| *v > Fx::ZERO);
             if !positive || f.speed < Fx::ZERO || f.form_secs < Fx::ZERO {
-                return err(format!(
-                    "formation {key}: frontage, depth and density must be positive; speed and form_secs can't be negative"
-                ));
+                problems.add(
+                    "formations",
+                    key,
+                    "frontage, depth and density must be positive; speed and form_secs can't be negative",
+                );
             }
         }
         let formation_keys: Vec<&String> = formations.keys().collect();
         let weapon_keys: Vec<&String> = weapons.keys().collect();
         for (key, w) in &weapons {
             if w.lethality.is_empty() {
-                return err(format!("weapon {key}: lethality needs at least one point"));
+                problems.add("weapons", key, "lethality needs at least one point");
             }
             if w.lethality.windows(2).any(|p| p[1].0 < p[0].0) {
-                return err(format!("weapon {key}: lethality ranges must ascend"));
+                problems.add("weapons", key, "lethality ranges must ascend");
             }
             if w.ammo.is_some_and(|a| a <= Fx::ZERO) {
-                return err(format!("weapon {key}: ammo must be positive when given"));
+                problems.add("weapons", key, "ammo must be positive when given");
             }
         }
         let mut unit_types = Vec::new();
         for (key, t) in &blocks {
-            let weapon = match &t.weapon {
-                None => None,
-                Some(w) => match weapon_keys.iter().position(|k| *k == w) {
-                    Some(i) => Some(WeaponId(i as u16)),
-                    None => return err(format!("block {key}: unknown weapon {w}")),
-                },
-            };
+            let weapon = t.weapon.as_ref().and_then(|w| match weapon_keys.iter().position(|k| *k == w) {
+                Some(i) => Some(WeaponId(i as u16)),
+                None => {
+                    problems.add("blocks", key, format!("unknown weapon {w}"));
+                    None
+                }
+            });
             if t.men == 0 || t.frontage <= Fx::ZERO || t.turn_secs <= Fx::ZERO {
-                return err(format!("block {key}: men, frontage and turn_secs must be positive"));
+                problems.add("blocks", key, "men, frontage and turn_secs must be positive");
             }
             if t.armor < Fx::ZERO || t.armor >= Fx::ONE {
-                return err(format!("block {key}: armor must be in 0..1"));
+                problems.add("blocks", key, "armor must be in 0..1");
             }
             let mut formation_ids = Vec::new();
             for f in &t.formations {
                 match formation_keys.iter().position(|k| *k == f) {
                     Some(i) => formation_ids.push(FormationId(i as u8)),
-                    None => return err(format!("block {key}: unknown formation {f}")),
+                    None => problems.add("blocks", key, format!("unknown formation {f}")),
                 }
             }
             if t.jammer.is_some_and(|j| j.radius <= Fx::ZERO || j.power < Fx::ZERO || j.power > Fx::ONE) {
-                return err(format!("block {key}: a jammer needs a positive radius and a power in 0..1"));
+                problems.add("blocks", key, "a jammer needs a positive radius and a power in 0..1");
             }
-            let mut link_ids = resolve_links(&format!("block {key}"), &t.links)?;
+            let mut link_ids = resolve_links(&mut problems, "blocks", key, &t.links);
             if link_ids.is_empty() {
                 link_ids.clone_from(&general_links);
             }
@@ -489,15 +571,17 @@ impl Era {
             unit_types.push(UnitType { key: key.clone(), def, weapon, formation_ids, link_ids });
         }
         if terrain.len() > usize::from(u8::MAX) {
-            return err("terrain: at most 255 kinds");
+            problems.section("terrain", "at most 255 kinds");
         }
         let mut kinds = Vec::new();
         for (key, t) in terrain {
             let unit = |v: Fx| v >= Fx::ZERO && v <= Fx::ONE;
             if t.move_mult < Fx::ZERO || !unit(t.cover) || !unit(t.conceal) || t.obstruction < Fx::ZERO {
-                return err(format!(
-                    "terrain {key}: move_mult and obstruction can't be negative; cover and conceal must be in 0..1"
-                ));
+                problems.add(
+                    "terrain",
+                    &key,
+                    "move_mult and obstruction can't be negative; cover and conceal must be in 0..1",
+                );
             }
             let mut def = t;
             if def.name.is_empty() {
@@ -514,24 +598,24 @@ impl Era {
             for t in tags {
                 let carried = unit_types.iter().any(|u| u.has_tag(t)) || formations.iter().any(|f| f.tags.contains(t));
                 if !carried {
-                    return err(format!("modifier {key}: no block type or formation has the tag {t}"));
+                    problems.add("modifiers", key, format!("no block type or formation has the tag {t}"));
                 }
             }
             for f in w.attacker_formation.iter().chain(&w.target_formation) {
                 if !formations.iter().any(|g| &g.key == f) {
-                    return err(format!("modifier {key}: unknown formation {f}"));
+                    problems.add("modifiers", key, format!("unknown formation {f}"));
                 }
             }
             for t in w.attacker_terrain.iter().chain(&w.target_terrain) {
                 if !kinds.iter().any(|k| &k.key == t) {
-                    return err(format!("modifier {key}: unknown terrain {t}"));
+                    problems.add("modifiers", key, format!("unknown terrain {t}"));
                 }
             }
-            if let Some(wk) = w.weapon.iter().find(|wk| !weapon_keys.contains(wk)) {
-                return err(format!("modifier {key}: unknown weapon {wk}"));
+            for wk in w.weapon.iter().filter(|wk| !weapon_keys.contains(wk)) {
+                problems.add("modifiers", key, format!("unknown weapon {wk}"));
             }
         }
-        Ok(Era {
+        problems.finish(Era {
             rules,
             weapons: weapons.into_values().collect(),
             unit_types,
@@ -549,7 +633,7 @@ impl Era {
                 })
                 .collect(),
             command_links: general_links,
-            signals,
+            signals: signal_list,
         })
     }
 
@@ -694,62 +778,68 @@ pub struct Scenario {
 
 impl Scenario {
     pub fn from_ron(src: &str, era: &Era) -> Result<Scenario, LoadError> {
-        Scenario::compile(parse_ron("scenario", src)?, era)
+        Scenario::compile(parse_ron("scenarios", src)?, era)
     }
 
+    /// Problems are reported against the `scenarios` section; the caller, who
+    /// knows the scenario's key, fills it in.
     pub fn compile(def: ScenarioDef, era: &Era) -> Result<Scenario, LoadError> {
+        let mut problems = Problems::default();
+        let mut problem = |message: String| problems.section("scenarios", message);
         if def.sides.len() < 2 || def.sides.len() > 8 {
-            return err("a scenario needs 2 to 8 sides");
+            problem("a scenario needs 2 to 8 sides".into());
         }
-        let map = Map::build(&def.map, |key| era.terrain_id(key))?;
-        let bounds = map.bounds();
+        let map = Map::build(&def.map, |key| era.terrain_id(key));
+        // With no map to measure against, positions go unchecked.
+        let on_map = |p: Vec2| map.as_ref().is_err() || map.as_ref().is_ok_and(|m| m.bounds().contains(p));
         let commands: usize = def.sides.iter().map(|s| s.commands.len()).sum();
         if commands > usize::from(u8::MAX) {
-            return err("at most 255 commands in all");
+            problem("at most 255 commands in all".into());
         }
         for side in &def.sides {
-            if !bounds.contains(side.general) {
-                return err(format!("{}: general is off the map", side.name));
+            if !on_map(side.general) {
+                problem(format!("{}: general is off the map", side.name));
             }
             let key = |k: &str| side.commands.iter().position(|c| c.key == k);
             for (i, c) in side.commands.iter().enumerate() {
                 if key(&c.key) != Some(i) {
-                    return err(format!("{} / {}: two commands with this key", side.name, c.key));
+                    problem(format!("{} / {}: two commands with this key", side.name, c.key));
                 }
-                if !bounds.contains(c.pos) {
-                    return err(format!("{} / {}: commander is off the map", side.name, c.key));
+                if !on_map(c.pos) {
+                    problem(format!("{} / {}: commander is off the map", side.name, c.key));
                 }
                 // Each command must sit under an earlier one, so there are no loops.
                 if let Some(up) = &c.under
                     && key(up).is_none_or(|j| j >= i)
                 {
-                    return err(format!("{} / {}: `under` must name a command listed before it", side.name, c.key));
+                    problem(format!("{} / {}: `under` must name a command listed before it", side.name, c.key));
                 }
-            }
-            if let Some(u) = side.units.iter().find(|u| u.command.as_deref().is_some_and(|k| key(k).is_none())) {
-                return err(format!(
-                    "{} / {}: no command named {}",
-                    side.name,
-                    u.name,
-                    u.command.as_deref().unwrap_or("")
-                ));
             }
             for u in &side.units {
-                if era.unit_type_id(&u.kind).is_none() {
-                    return err(format!("{} / {}: unknown block type {}", side.name, u.name, u.kind));
+                if let Some(k) = u.command.as_deref().filter(|k| key(k).is_none()) {
+                    problem(format!("{} / {}: no command named {k}", side.name, u.name));
                 }
-                if !bounds.contains(u.pos) {
-                    return err(format!("{} / {}: off the map", side.name, u.name));
+                if era.unit_type_id(&u.kind).is_none() {
+                    problem(format!("{} / {}: unknown block type {}", side.name, u.name, u.kind));
+                }
+                if !on_map(u.pos) {
+                    problem(format!("{} / {}: off the map", side.name, u.name));
                 }
                 if u.facing == Vec2::ZERO {
-                    return err(format!("{} / {}: facing must not be zero", side.name, u.name));
+                    problem(format!("{} / {}: facing must not be zero", side.name, u.name));
                 }
                 if u.fatigue < Fx::ZERO || u.fatigue > Fx::ONE {
-                    return err(format!("{} / {}: fatigue must be in 0..1", side.name, u.name));
+                    problem(format!("{} / {}: fatigue must be in 0..1", side.name, u.name));
                 }
             }
         }
-        Ok(Scenario { def, map })
+        match map {
+            Ok(map) => problems.finish(Scenario { def, map }),
+            Err(e) => {
+                problems.extend(e);
+                Err(LoadError(problems.0))
+            }
+        }
     }
 }
 

@@ -15,7 +15,7 @@ pub fn try_load(pack: &str, scenario: &str, extra: &[(&str, &str)], seed: u64) -
     }
     let library = cw_pack::Library::new(&files).unwrap();
     let content = library.resolve(pack).unwrap();
-    World::load(|s| content.section_ron(s), scenario, seed).map_err(|e| e.0)
+    World::load(|s| content.section_ron(s), scenario, seed).map_err(|e| e.to_string())
 }
 
 pub fn load(pack: &str, scenario: &str, extra: &[(&str, &str)], seed: u64) -> World {

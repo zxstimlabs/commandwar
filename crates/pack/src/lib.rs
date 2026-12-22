@@ -135,6 +135,37 @@ struct Pack {
     own: Node,
 }
 
+impl Pack {
+    /// The pack in folder `dir`, whose manifest is at `path`; every problem in
+    /// its files if it has any.
+    fn read(dir: &str, path: &str, src: &str, files: &BTreeMap<String, String>) -> Result<Pack, Vec<PackError>> {
+        let manifest = Manifest::read(path, src).map_err(|e| vec![e])?;
+        if manifest.id != dir {
+            return Err(vec![PackError(format!(
+                "{path}: id \"{}\" must match the folder name \"{dir}\"",
+                manifest.id
+            ))]);
+        }
+        let mut own = Node::Struct { name: None, fields: Vec::new() };
+        let mut problems = Vec::new();
+        for file in &manifest.files {
+            let file_path = format!("{dir}/{file}");
+            let Some(src) = files.get(&file_path) else {
+                problems.push(PackError(format!("{path}: lists {file}, which does not exist")));
+                continue;
+            };
+            match parse(src) {
+                Ok(node @ Node::Struct { name: None, .. }) => own.merge(node),
+                Ok(_) => {
+                    problems.push(PackError(format!("{file_path}: a content file is a struct of sections: ( .. )")))
+                }
+                Err(e) => problems.push(syntax(&file_path, src, &e)),
+            }
+        }
+        if problems.is_empty() { Ok(Pack { manifest, own }) } else { Err(problems) }
+    }
+}
+
 /// Every pack available, read and checked, ready to resolve.
 #[derive(Clone, Debug, Default)]
 pub struct Library {
@@ -144,37 +175,81 @@ pub struct Library {
 impl Library {
     /// Builds a library from file contents keyed by path relative to the packs
     /// folder, with `/` separators: `"roman/pack.ron"`, `"roman/rules.ron"`. Files
-    /// a manifest does not list (art, notes) are ignored.
+    /// a manifest does not list (art, notes) are ignored. Fails if any pack has a
+    /// problem, listing them all, one per line.
     pub fn new(files: &BTreeMap<String, String>) -> Result<Library, PackError> {
+        let (library, problems) = Library::load(files);
+        if problems.is_empty() {
+            Ok(library)
+        } else {
+            Err(PackError(problems.into_iter().map(|e| e.0).collect::<Vec<_>>().join("\n")))
+        }
+    }
+
+    /// Like [`Library::new`], but keeps every pack that reads cleanly and lists
+    /// what is wrong with the others: a broken manifest or file, or packs it
+    /// builds on that are missing, broken, or depend on it in turn. For tools
+    /// that check packs.
+    pub fn load(files: &BTreeMap<String, String>) -> (Library, Vec<PackError>) {
         let mut packs = BTreeMap::new();
+        let mut problems = Vec::new();
+        let mut ok: BTreeMap<String, bool> = BTreeMap::new();
         for (path, src) in files {
             let Some((dir, "pack.ron")) = path.split_once('/') else { continue };
             if dir.contains('/') {
                 continue;
             }
-            let manifest = Manifest::read(path, src)?;
-            if manifest.id != dir {
-                return Err(PackError(format!("{path}: id \"{}\" must match the folder name \"{dir}\"", manifest.id)));
-            }
-            let mut own = Node::Struct { name: None, fields: Vec::new() };
-            for file in &manifest.files {
-                let file_path = format!("{dir}/{file}");
-                let src = files
-                    .get(&file_path)
-                    .ok_or_else(|| PackError(format!("{path}: lists {file}, which does not exist")))?;
-                let node = parse(src).map_err(|e| syntax(&file_path, src, &e))?;
-                if !matches!(&node, Node::Struct { name: None, .. }) {
-                    return Err(PackError(format!("{file_path}: a content file is a struct of sections: ( .. )")));
+            match Pack::read(dir, path, src, files) {
+                Ok(pack) => {
+                    packs.insert(dir.to_string(), pack);
                 }
-                own.merge(node);
+                Err(e) => {
+                    problems.extend(e);
+                    ok.insert(dir.to_string(), false);
+                }
             }
-            packs.insert(manifest.id.clone(), Pack { manifest, own });
         }
-        let library = Library { packs };
-        for id in library.packs.keys() {
-            library.order(id)?;
+        let mut library = Library { packs };
+        // A pack is only as good as the packs it builds on.
+        fn check(
+            lib: &Library,
+            id: &str,
+            visiting: &mut Vec<String>,
+            ok: &mut BTreeMap<String, bool>,
+            problems: &mut Vec<PackError>,
+        ) -> bool {
+            if let Some(&known) = ok.get(id) {
+                return known;
+            }
+            visiting.push(id.to_string());
+            let mut good = true;
+            for dep in &lib.packs[id].manifest.depends {
+                let problem = if visiting.iter().any(|v| v == dep) {
+                    Some(format!(
+                        "depends on {dep}, which depends on {id} in turn: packs can't depend on each other in a circle"
+                    ))
+                } else if !lib.packs.contains_key(dep) && !ok.contains_key(dep) {
+                    Some(format!("depends on {dep}, which is not installed"))
+                } else if !check(lib, dep, visiting, ok, problems) {
+                    Some(format!("depends on {dep}, which has problems"))
+                } else {
+                    None
+                };
+                if let Some(p) = problem {
+                    problems.push(PackError(format!("{id}/pack.ron: {p}")));
+                    good = false;
+                }
+            }
+            visiting.pop();
+            ok.insert(id.to_string(), good);
+            good
         }
-        Ok(library)
+        let ids: Vec<String> = library.packs.keys().cloned().collect();
+        for id in &ids {
+            check(&library, id, &mut Vec::new(), &mut ok, &mut problems);
+        }
+        library.packs.retain(|id, _| ok.get(id) == Some(&true));
+        (library, problems)
     }
 
     /// Every pack's manifest, by id.
@@ -378,5 +453,33 @@ mod tests {
                 .contains("unknown field `colour`")
         );
         assert!(Library::default().resolve("nothing").unwrap_err().0.contains("no pack named nothing"));
+    }
+
+    #[test]
+    fn loading_keeps_good_packs_and_lists_every_problem() {
+        let good = manifest("good", &[], &["a.ron"]);
+        let broken = manifest("broken", &[], &["a.ron", "b.ron"]);
+        let child = manifest("child", &["broken"], &[]);
+        let orphan = manifest("orphan", &["gone"], &[]);
+        let (lib, problems) = Library::load(&files(&[
+            ("good/pack.ron", &good),
+            ("good/a.ron", "(units: {})"),
+            ("broken/pack.ron", &broken),
+            ("broken/a.ron", "(units: {"),
+            ("broken/b.ron", "[1]"),
+            ("child/pack.ron", &child),
+            ("orphan/pack.ron", &orphan),
+        ]));
+        assert_eq!(lib.manifests().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["good"]);
+        let problems: Vec<&str> = problems.iter().map(|p| p.0.as_str()).collect();
+        assert_eq!(problems.len(), 4, "{problems:#?}");
+        for wanted in [
+            "broken/a.ron:1:",
+            "broken/b.ron: a content file is a struct",
+            "child/pack.ron: depends on broken, which has problems",
+            "orphan/pack.ron: depends on gone, which is not installed",
+        ] {
+            assert!(problems.iter().any(|p| p.starts_with(wanted)), "no {wanted} in {problems:#?}");
+        }
     }
 }
