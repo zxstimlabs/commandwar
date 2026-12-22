@@ -15,14 +15,14 @@ use wasm_bindgen::prelude::*;
 
 const UNIT_FIELDS: &[&str] = &[
     "x", "y", "fx", "fy", "men", "morale", "state", "gone", "order", "ox", "oy", "target", "eta", "fire", "melee",
-    "elev", "routed", "ammo", "form", "disorder", "fatigue", "age", "by", "cmd", "ofx", "ofy",
+    "elev", "routed", "ammo", "form", "disorder", "fatigue", "age", "by", "cmd", "ofx", "ofy", "guard",
 ];
 const LEADER_FIELDS: &[&str] = &["x", "y", "age", "by", "task", "ax", "ay", "waiting", "pending", "eta"];
 const CONTACT_FIELDS: &[&str] = &[
     "id", "side", "x", "y", "fx", "fy", "err", "type", "conf", "lo", "hi", "state", "form", "age", "sight", "lost",
     "fire",
 ];
-const COURIER_FIELDS: &[&str] = &["x", "y", "unit", "leader", "order", "ox", "oy", "eta", "ofx", "ofy"];
+const COURIER_FIELDS: &[&str] = &["x", "y", "unit", "leader", "order", "ox", "oy", "eta", "ofx", "ofy", "guard"];
 
 /// Directive tasks as numbers, in the order of `Task`.
 const TASKS: [Task; 7] =
@@ -201,8 +201,9 @@ impl Battle {
     /// One row of `unitFields()` per block of the viewer's, in `BattleInfo::units`
     /// order: as its general last heard or saw. `age` is how old that is in
     /// seconds; `by` the link its report came by, or −1 when the general saw it.
-    /// Targets are the viewer's contact ids. `ofx, ofy` is the facing a move order
-    /// ends in, or zeros.
+    /// Targets are the viewer's contact ids. `order` is 0 hold, 1 move, 2 attack
+    /// or 3 guard, aimed at `ox, oy` (a guard's post). `ofx, ofy` is the facing a
+    /// move ends in or a guard keeps, or zeros; `guard` the radius it guards, or 0.
     pub fn units(&self) -> Vec<f32> {
         let w = &self.game.world;
         let picture = w.picture(self.viewer);
@@ -219,6 +220,7 @@ impl Battle {
                     let t = picture.contact(target).map_or(e.pos, |c| c.pos);
                     (2.0, t.x.to_f32(), t.y.to_f32(), target.0 as f32)
                 }
+                Order::Guard { at, .. } => (3.0, at.x.to_f32(), at.y.to_f32(), -1.0),
             };
             let eta = w.pending_orders(u.id).map(|c| c.arrives.saturating_sub(w.tick)).min().map_or(-1.0, |e| e as f32);
             out.extend_from_slice(&[
@@ -258,6 +260,7 @@ impl Battle {
                 e.leader.map_or(-1.0, |l| self.leader_slot(l)),
                 ofx,
                 ofy,
+                guard_radius(&ordered),
             ]);
         }
         out
@@ -352,8 +355,9 @@ impl Battle {
     /// The general's messages still on their way: one row of `courierFields()`
     /// each. `unit` is an index into `BattleInfo::units`, or −1; `leader` one into
     /// `BattleInfo::leaders`, or −1. `order` is 0 for hold (or a formation or a
-    /// change of command), 1 move, 2 attack, 3 a directive and 4 a signal, with
-    /// its place at `ox, oy`; a move's facing at the end is `ofx, ofy`, or zeros.
+    /// change of command), 1 move, 2 attack, 3 a directive, 4 a signal and 5 a
+    /// guard, with its place at `ox, oy`; the facing a move ends in or a guard
+    /// keeps is `ofx, ofy`, or zeros, and the radius a guard holds `guard`, or 0.
     /// A messenger is drawn where it should be by now; whether it is is anyone's
     /// guess.
     pub fn couriers(&self) -> Vec<f32> {
@@ -367,6 +371,7 @@ impl Battle {
             let (order, o) = match &c.message {
                 Message::Order(Order::Move { to, .. }) => (1.0, *to),
                 Message::Order(Order::Attack { target }) => (2.0, picture.contact(*target).map_or(dest, |t| t.pos)),
+                Message::Order(Order::Guard { at, .. }) => (5.0, *at),
                 Message::Directive(d) => (3.0, d.at),
                 Message::Signal(_) => (4.0, dest),
                 _ => (0.0, dest),
@@ -386,6 +391,10 @@ impl Battle {
                 c.arrives.saturating_sub(w.tick) as f32,
                 ofx,
                 ofy,
+                match &c.message {
+                    Message::Order(o) => guard_radius(o),
+                    _ => 0.0,
+                },
             ]);
         }
         out
@@ -473,11 +482,19 @@ impl Battle {
     }
 }
 
-/// The facing a move order ends in, or zeros.
+/// The facing a move order ends in or a guard keeps, or zeros.
 fn end_facing(order: &Order) -> [f32; 2] {
     match order {
-        Order::Move { facing: Some(f), .. } => [f.x.to_f32(), f.y.to_f32()],
+        Order::Move { facing: Some(f), .. } | Order::Guard { facing: Some(f), .. } => [f.x.to_f32(), f.y.to_f32()],
         _ => [0.0, 0.0],
+    }
+}
+
+/// The radius a guard order holds, or 0.
+fn guard_radius(order: &Order) -> f32 {
+    match order {
+        Order::Guard { radius, .. } => radius.to_f32(),
+        _ => 0.0,
     }
 }
 
@@ -514,6 +531,34 @@ mod tests {
         let col = |name: &str| UNIT_FIELDS.iter().position(|f| *f == name).unwrap();
         let row = battle.units();
         assert_eq!([row[col("ofx")], row[col("ofy")]], [0.0, 1.0], "a unit vector, first block first");
+    }
+
+    /// A guard order, read from the web's JSON, shows on the block's row as order
+    /// 3, at its post, with its radius and facing.
+    #[test]
+    fn a_guard_order_shows_its_post_and_radius() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+        let lib = Library::new(&cw_pack::read_dir(&root).unwrap()).unwrap();
+        let world = load_world(&lib, "zama", 7).unwrap();
+        let unit = world.units.iter().find(|u| u.side == SideId(0)).unwrap();
+        let (id, at) = (unit.id.0, unit.pos);
+        let game = Game::new(world, &[SideId(1)], 7);
+        let mut battle = Battle { game, viewer: SideId(0), charges: Vec::new() };
+        let json = format!(
+            r#"{{"type":"Order","unit":{id},"order":{{"kind":"Guard","at":{{"x":{},"y":{}}},"radius":150,"facing":{{"x":3,"y":0}}}}}}"#,
+            at.x.to_f64(),
+            at.y.to_f64()
+        );
+        battle.command(&json).unwrap();
+        let col = |name: &str| UNIT_FIELDS.iter().position(|f| *f == name).unwrap();
+        let row = battle.units();
+        assert_eq!(row[col("order")], 3.0);
+        assert_eq!([row[col("ox")], row[col("oy")]], [at.x.to_f32(), at.y.to_f32()]);
+        assert_eq!(row[col("guard")], 150.0);
+        assert_eq!([row[col("ofx")], row[col("ofy")]], [1.0, 0.0]);
+        // Every other block guards nothing.
+        let stride = UNIT_FIELDS.len();
+        assert!(row.chunks(stride).skip(1).all(|r| r[col("guard")] == 0.0));
     }
 
     #[test]

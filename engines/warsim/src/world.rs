@@ -84,6 +84,18 @@ pub enum Order {
     /// Close with an enemy contact: shooters to their engage range, cavalry to
     /// contact. Out of sight, the block marches to where it was last seen.
     Attack { target: ContactId },
+    /// Guard a post: stand at `at`, facing `facing` if given, and go out to meet
+    /// any enemy block its side sees within `radius` of it (footprint to post),
+    /// the nearest first; then return. It lets routing enemies go. A standing
+    /// order: it never turns into `Hold`.
+    Guard {
+        at: Vec2,
+        #[cfg_attr(feature = "ts", ts(type = "number"))]
+        radius: Fx,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        facing: Option<Vec2>,
+    },
 }
 
 impl Order {
@@ -714,6 +726,15 @@ impl World {
                     }
                 }
                 Order::Attack { target } => h.write_u64(u64::from(target.0) | 1 << 40),
+                Order::Guard { at, radius, facing } => {
+                    h.write_u64(3 << 40);
+                    h.write_vec2(at);
+                    h.write_fx(radius);
+                    if let Some(f) = facing {
+                        h.write_u64(1 << 41);
+                        h.write_vec2(f);
+                    }
+                }
             }
             h.write_u64(u64::from(u.spotted_by));
             h.write_fx(u.ammo.unwrap_or(Fx::from_int(-1)));

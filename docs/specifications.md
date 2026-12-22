@@ -45,7 +45,7 @@ in which it gets there.
 | **Command** | A group of blocks under one commander: a wing, a corps, a reserve. Commands can nest. In code a commander and his command are a `Leader`, since `Command` names what a player sends. |
 | **Commander** | Leads a command. On the player's side, every commander except the player is played by WarBrain. |
 | **General** | The commander-in-chief of a side: the player, or WarBrain for an AI side. |
-| **Order** | An instruction to a block: hold, move, attack, change formation. |
+| **Order** | An instruction to a block: hold, move, attack, guard, change formation. |
 | **Directive** | An instruction to a commander: hold this ridge, take that farm, wait in reserve. |
 | **Link** | A way of carrying orders, directives and reports: runner, courier, flags, telegraph, radio. |
 | **Report** | What a block or commander tells its superior about itself and what it sees. Reports travel over links. |
@@ -285,10 +285,13 @@ You (the general)
   place. A directive can carry limits ("no further than the brook") and a
   trigger: a time, a signal, or a condition such as "when the enemy reaches the
   farm".
-- **Orders** in the first set: hold, move, attack and change formation. A move
-  may name the facing to take at the end: the block wheels to it there, then
-  holds. A block's capabilities add others, such as bombard an area, dig in or
-  scout.
+- **Orders** in the first set: hold, move, attack, guard and change formation.
+  A move may name the facing to take at the end: the block wheels to it there,
+  then holds. A guard holds a post, facing a given way if told, and goes out to
+  meet any enemy block its side sees within a radius of the post (the nearest
+  first), then comes back. It lets routing enemies go, and stands until given
+  another order. A block's capabilities add others, such as bombard an area, dig
+  in or scout.
 - **Signals** go out to every command within reach of their link at once, such as
   a trumpet call, flags, a flare or a radio net. Directives can wait for a signal.
 

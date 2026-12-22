@@ -312,6 +312,8 @@ impl World {
                 Some(t) if self.unit(t).active() => Ok(()),
                 _ => Err(CommandError::BadTarget),
             },
+            Order::Guard { at, radius, .. } if self.map.in_bounds(at) && radius >= Fx::ZERO => Ok(()),
+            Order::Guard { .. } => Err(CommandError::OffMap),
         }
     }
 
@@ -415,13 +417,13 @@ fn whole(secs: Fx) -> u32 {
     secs.round_int().clamp(0, i64::from(u32::MAX / 4)) as u32
 }
 
-/// A move's facing as a unit vector, or none when it points nowhere, as with
-/// `Deploy`.
+/// A move's or guard's facing as a unit vector, or none when it points nowhere,
+/// as with `Deploy`.
 fn unit_facing(order: Order) -> Order {
+    let unit = |f: Option<Vec2>| f.map(Vec2::normalize_or_zero).filter(|f| *f != Vec2::ZERO);
     match order {
-        Order::Move { to, facing } => {
-            Order::Move { to, facing: facing.map(Vec2::normalize_or_zero).filter(|f| *f != Vec2::ZERO) }
-        }
+        Order::Move { to, facing } => Order::Move { to, facing: unit(facing) },
+        Order::Guard { at, radius, facing } => Order::Guard { at, radius, facing: unit(facing) },
         other => other,
     }
 }

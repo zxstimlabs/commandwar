@@ -45,6 +45,11 @@ impl Intent {
     fn busy(pos: Vec2, face: Option<Vec2>) -> Intent {
         Intent { busy: true, ..Intent::stay(pos, face) }
     }
+
+    /// Wheel where it stands until it faces `facing`, then stand.
+    fn face(u: &Unit, facing: Vec2) -> Intent {
+        if u.facing.dot(facing) < FACED { Intent::busy(u.pos, Some(facing)) } else { Intent::stay(u.pos, None) }
+    }
 }
 
 /// A blow landing on a unit this tick.
@@ -473,11 +478,7 @@ impl World {
                     && u.pos.distance_sq(to) <= ARRIVED * ARRIVED
                 {
                     // There: wheel to the facing it was given.
-                    return if u.facing.dot(f) < FACED {
-                        Intent::busy(u.pos, Some(f))
-                    } else {
-                        Intent::stay(u.pos, None)
-                    };
+                    return Intent::face(u, f);
                 }
                 if !u.state.will_advance() && self.toward_enemy(i, to) {
                     return Intent::stay(u.pos, self.auto_face(i));
@@ -494,33 +495,90 @@ impl World {
                         _ => Intent::stay(u.pos, self.auto_face(i)),
                     };
                 };
-                let tgt = &self.units[j];
-                let to_target = tgt.pos - u.pos;
-                if !u.state.will_advance() {
-                    return Intent::stay(u.pos, Some(to_target));
+                self.plan_close(i, j, pace)
+            }
+            Order::Guard { at, facing, .. } => {
+                if let Some(j) = self.intruder(i) {
+                    return self.plan_close(i, j, pace);
                 }
-                let engage = self.engage_range(i);
-                if engage > Fx::ZERO {
-                    // Shooters stand off at their engage range, centre to centre.
-                    if to_target.length() <= engage {
-                        return Intent::stay(u.pos, Some(to_target));
-                    }
-                    let dest = tgt.pos - to_target.normalize_or_zero() * (engage - Fx::from_int(5));
-                    return self.plan_march(i, dest, t.speed * pace, Some(j));
+                if u.pos.distance_sq(at) <= ARRIVED * ARRIVED {
+                    // At its post.
+                    return match facing {
+                        Some(f) => Intent::face(u, f),
+                        None => Intent::stay(u.pos, self.auto_face(i)),
+                    };
                 }
-                // Hand to hand: close until the footprints all but touch.
-                let gap = self.gap(i, j);
-                if gap <= self.least_gap(i, j) {
-                    return Intent::stay(u.pos, Some(to_target));
+                if !u.state.will_advance() && self.toward_enemy(i, at) {
+                    return Intent::stay(u.pos, self.auto_face(i));
                 }
-                let charging = t.charge_speed.is_some() && gap <= t.charge_distance();
-                let speed = match t.charge_speed {
-                    Some(c) if charging => c,
-                    _ => t.speed,
-                } * pace;
-                Intent { running: charging, ..self.plan_march(i, tgt.pos, speed, Some(j)) }
+                self.plan_march(i, at, t.speed * pace, None)
             }
         }
+    }
+
+    /// Close with enemy block `j`: shooters to their engage range, the rest
+    /// until the footprints all but touch, charging at the last if they can.
+    fn plan_close(&self, i: usize, j: usize, pace: Fx) -> Intent {
+        let u = &self.units[i];
+        let t = self.era.unit_type(u.kind);
+        let tgt = &self.units[j];
+        let to_target = tgt.pos - u.pos;
+        if !u.state.will_advance() {
+            return Intent::stay(u.pos, Some(to_target));
+        }
+        let engage = self.engage_range(i);
+        if engage > Fx::ZERO {
+            // Shooters stand off at their engage range, centre to centre.
+            if to_target.length() <= engage {
+                return Intent::stay(u.pos, Some(to_target));
+            }
+            let dest = tgt.pos - to_target.normalize_or_zero() * (engage - Fx::from_int(5));
+            return self.plan_march(i, dest, t.speed * pace, Some(j));
+        }
+        let gap = self.gap(i, j);
+        if gap <= self.least_gap(i, j) {
+            return Intent::stay(u.pos, Some(to_target));
+        }
+        let charging = t.charge_speed.is_some() && gap <= t.charge_distance();
+        let speed = match t.charge_speed {
+            Some(c) if charging => c,
+            _ => t.speed,
+        } * pace;
+        Intent { running: charging, ..self.plan_march(i, tgt.pos, speed, Some(j)) }
+    }
+
+    /// The enemy block unit `i` is ordered to close with: its attack's target,
+    /// or whoever intrudes on the post it guards.
+    fn close_target(&self, i: usize) -> Option<usize> {
+        match self.units[i].order {
+            Order::Attack { .. } => self.attack_target(i),
+            Order::Guard { .. } => self.intruder(i),
+            _ => None,
+        }
+    }
+
+    /// The enemy block that unit `i`, guarding a post, goes out to meet: of
+    /// those its side sees within the guarded radius of the post (footprint to
+    /// post), the nearest to it. Routing troops are let go.
+    fn intruder(&self, i: usize) -> Option<usize> {
+        let u = &self.units[i];
+        let Order::Guard { at, radius, .. } = u.order else { return None };
+        let mut best: Option<(usize, Fx)> = None;
+        for (j, e) in self.units.iter().enumerate() {
+            if e.side == u.side || !e.fighting() || !e.seen_by(u.side) {
+                continue;
+            }
+            let footprint = self.footprint(e.id);
+            let near = radius + footprint.reach();
+            if e.pos.distance_sq(at) > near * near {
+                continue;
+            }
+            let d = footprint.nearest(at).distance(at);
+            if d <= radius && best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((j, d));
+            }
+        }
+        best.map(|(j, _)| j)
     }
 
     /// How far off unit `i` stands to fight its target: its type's engage range, or
@@ -780,9 +838,11 @@ impl World {
                     && u.pos.distance_sq(e.pos) <= range * range
                     && self.struck_on(u.id, e.pos) == Aspect::Front
             };
+            let fire_target = || u.fire_target.map(|t| t.index()).filter(|&j| can_hit(j));
             let preferred = match u.order {
                 Order::Attack { .. } => self.attack_target(i).filter(|&j| can_hit(j)),
-                _ => u.fire_target.map(|t| t.index()).filter(|&j| can_hit(j)),
+                Order::Guard { .. } => self.intruder(i).filter(|&j| can_hit(j)).or_else(fire_target),
+                _ => fire_target(),
             };
             let Some(j) = preferred.or_else(|| self.nearest_enemy(i, can_hit).map(|(j, _)| j)) else {
                 continue;
@@ -847,7 +907,7 @@ impl World {
         // New contacts from units closing in, and pursuit of routing targets.
         for i in 0..n {
             let u = &self.units[i];
-            let Some(j) = self.attack_target(i) else { continue };
+            let Some(j) = self.close_target(i) else { continue };
             let t = self.era.unit_type(u.kind);
             if !u.fighting() || self.engage_range(i) > Fx::ZERO || u.melee_with.is_some() {
                 continue;
