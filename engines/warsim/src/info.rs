@@ -124,6 +124,10 @@ pub struct UnitInfo {
     pub id: UnitId,
     pub side: SideId,
     pub name: String,
+    /// The block type's key in its War Pack: stable when a pack renames or
+    /// translates the type, so front-ends look its art up by this.
+    pub type_key: String,
+    /// The block type's name, for display.
     pub type_name: String,
     /// The block type's tags, such as `foot` or `mounted`, for choosing art.
     pub tags: Vec<String>,
@@ -220,6 +224,7 @@ impl World {
                         id: u.id,
                         side: u.side,
                         name: u.name.clone(),
+                        type_key: t.key.clone(),
                         type_name: t.name.clone(),
                         tags: t.tags.clone(),
                         start_men: u.start_men,

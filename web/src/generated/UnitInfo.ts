@@ -3,7 +3,16 @@ import type { FormationId } from "./FormationId";
 import type { SideId } from "./SideId";
 import type { UnitId } from "./UnitId";
 
-export type UnitInfo = { id: UnitId, side: SideId, name: string, type_name: string, 
+export type UnitInfo = { id: UnitId, side: SideId, name: string, 
+/**
+ * The block type's key in its War Pack: stable when a pack renames or
+ * translates the type, so front-ends look its art up by this.
+ */
+type_key: string, 
+/**
+ * The block type's name, for display.
+ */
+type_name: string, 
 /**
  * The block type's tags, such as `foot` or `mounted`, for choosing art.
  */

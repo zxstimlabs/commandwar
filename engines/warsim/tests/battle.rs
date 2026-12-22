@@ -78,6 +78,15 @@ fn loads_the_ridge() {
 }
 
 #[test]
+fn units_carry_their_type_key_for_art() {
+    let w = world(1);
+    let info = w.info(BLUE);
+    let first = info.units.iter().find(|u| u.name == "1st Line").unwrap();
+    // The pack's key, which stays put when the pack renames or translates the type.
+    assert_eq!((first.type_key.as_str(), first.type_name.as_str()), ("line_infantry", "Line infantry"));
+}
+
+#[test]
 fn reverse_slope_hides_the_red_line() {
     let w = world(1);
     let line = unit_named(&w, "Line III");
