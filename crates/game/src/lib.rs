@@ -163,6 +163,42 @@ impl Game {
     }
 }
 
+/// Fights scenario `id` AI against AI to the end, twice, to check that it plays:
+/// the battle must end in its time limit, the world must accept every AI
+/// command, and both runs must agree bit for bit. Returns the first run.
+pub fn trial(library: &Library, id: &str, seed: u64) -> Result<Game, String> {
+    let fight = || -> Result<Game, String> {
+        let world = load_world(library, id, seed)?;
+        let sides: Vec<SideId> = world.sides.iter().map(|s| s.id).collect();
+        let mut game = Game::new(world, &sides, seed);
+        // Deployment takes no battle time: a few steps, in case an AI never readies.
+        let limit = game.world.max_ticks + 10;
+        let mut deploying = 0;
+        while !game.is_over() {
+            if game.world.phase == Phase::Deployment {
+                deploying += 1;
+                if deploying > 10 {
+                    return Err(format!("{id}: the AIs never finished deploying"));
+                }
+            }
+            if game.world.tick > limit {
+                return Err(format!("{id}: the battle didn't end in its time limit"));
+            }
+            game.step();
+        }
+        if game.ai_rejections > 0 {
+            return Err(format!("{id}: the world refused {} AI commands", game.ai_rejections));
+        }
+        Ok(game)
+    };
+    let first = fight()?;
+    let again = fight()?;
+    if first.world.checksum() != again.world.checksum() || first.log() != again.log() {
+        return Err(format!("{id}: the same seed played out differently twice"));
+    }
+    Ok(first)
+}
+
 /// Applies an AI's commands as `post`, logging those accepted; returns how many
 /// the world refused (a bug in the AI if any are).
 fn act(
@@ -244,6 +280,18 @@ mod tests {
         let b = ai_battle(11);
         assert_eq!(a.world.checksum(), b.world.checksum());
         assert_eq!(a.log(), b.log());
+    }
+
+    /// Every scenario in packs/, whoever wrote it: no test of its own needed.
+    #[test]
+    fn every_scenario_plays_to_the_end() {
+        let lib = library();
+        let all = battles(&lib);
+        assert!(all.len() >= 3);
+        for b in all {
+            let game = trial(&lib, &b.id, 1).unwrap_or_else(|e| panic!("{e}"));
+            assert!(game.is_over());
+        }
     }
 
     #[test]
