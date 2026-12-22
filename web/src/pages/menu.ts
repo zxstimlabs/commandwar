@@ -134,8 +134,9 @@ const HOW = `<h2>How to play</h2>
     <dt>Hold</dt><dd>H</dd>
     <dt>General</dt><dd>Click the general's flag (or G), then right-click</dd>
     <dt>Deployment</dt><dd>Drag units · Q and E to turn · Enter to begin</dd>
-    <dt>Camera</dt><dd>Drag the map · WASD or arrow keys · wheel to zoom · F to fit</dd>
-    <dt>Time</dt><dd>Space to pause or resume · 1 Slow · 2 Normal · 3 Fast · 4 Very fast</dd>
+    <dt>War table</dt><dd>Right-drag a line to deploy · P to draw a plan or write a note</dd>
+    <dt>Camera</dt><dd>Middle-drag · WASD or arrow keys · wheel to zoom · F to fit</dd>
+    <dt>Time</dt><dd>Space to pause or resume · 1 Slow (½×) · 2 Normal (real time) · 3 Fast (4×) · 4 Very fast (20×) · 5 Super fast (120×)</dd>
   </dl>`;
 
 const ABOUT = `<h2>About</h2>

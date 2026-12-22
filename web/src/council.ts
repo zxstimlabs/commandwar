@@ -221,7 +221,9 @@ export class Council {
       : this.page === "selection" ? "Click Army to return to orders"
       : this.page === "commands" ? el(this.commanders.map.selected === null ? "command-news" : "report").textContent
       : this.page !== "troops" ? ""
-      : deploying ? (ordering ? "Right-click to give opening orders" : "Drag blocks inside your deployment area") : latest;
+      : details.length === 1 && first?.pressure ? first.pressure
+      : selected.size ? (deploying ? "Right-drag to deploy · Right-click to order" : "Right-drag a line · Right-click to order")
+      : deploying ? (ordering ? "Right-click to give opening orders" : "Select troops or draw a plan") : latest;
     if (this.dispatch.textContent !== prompt) this.dispatch.title = this.dispatch.textContent = prompt ?? "";
   }
 }

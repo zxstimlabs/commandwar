@@ -28,11 +28,14 @@ export type ToWorker =
 export interface Frame {
   type: "frame";
   tick: number;
+  tickFraction: number;
   phase: Phase;
   /** The viewer's own blocks, in `BattleInfo.units` order. */
   units: Float32Array;
   /** The viewer's enemy contacts. */
   contacts: Float32Array;
+  /** Friendly unit ID, visible contact ID, kind (melee, friendly charge, enemy charge). */
+  engagements: Uint32Array;
   /** General's last reports, one row per entry in BattleInfo.leaders. */
   leaders: Float32Array;
   couriers: Float32Array;

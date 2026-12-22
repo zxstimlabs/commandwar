@@ -3,6 +3,7 @@ import type { TableArt } from "./battles";
 import type { EndReason } from "./generated/EndReason";
 import type { Phase } from "./generated/Phase";
 import type { SideSummary } from "./protocol";
+import { SPEEDS } from "./playback";
 import { STATE_NAMES } from "./view/battle";
 
 export type LogTone = "info" | "good" | "bad" | "warn" | "quiet";
@@ -21,6 +22,7 @@ export interface SelectionDetail {
   courier: string | null;
   firing: string | null;
   melee: boolean;
+  pressure: string;
   terrain: string;
   elevation: number;
   /** How it stands, when its type has formations. */
@@ -70,7 +72,7 @@ export function clock(tick: number): string {
   const total = 10 * 3600 + tick;
   const h = Math.floor(total / 3600) % 24;
   const m = Math.floor((total % 3600) / 60);
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
 const STATE_CLASS = ["steady", "shaken", "wavering", "routing"];
@@ -94,9 +96,13 @@ export class Hud {
     $("briefing").textContent = description;
     $("begin").addEventListener("click", () => this.onBegin());
     $("pause").addEventListener("click", () => this.onPause());
-    document.querySelectorAll<HTMLButtonElement>("#speed button[data-speed]").forEach((b) =>
-      b.addEventListener("click", () => this.onSpeed(Number(b.dataset.speed))),
-    );
+    document.querySelectorAll<HTMLButtonElement>("#speed button[data-speed]").forEach((b) => {
+      const k = Number(b.dataset.speed);
+      const rate = SPEEDS[k];
+      b.title = `${b.textContent} (${k + 1}) · ${rate === 1 ? "Real time" : rate + "× speed"}`;
+      b.setAttribute("aria-keyshortcuts", String(k + 1));
+      b.addEventListener("click", () => this.onSpeed(k));
+    });
     $("help-toggle").addEventListener("click", () => $("help").classList.toggle("open"));
   }
 
@@ -106,6 +112,7 @@ export class Hud {
       b.classList.toggle("active", active);
       b.setAttribute("aria-pressed", String(active));
     });
+    $("clock").dataset.rate = paused ? "Paused" : SPEEDS[k] + "×";
     const pause = $("pause");
     pause.classList.toggle("active", paused);
     pause.textContent = paused ? "Resume" : "Pause";
@@ -135,7 +142,10 @@ export class Hud {
       $("begin").hidden = phase !== "Deployment";
       $("deploy-banner").hidden = phase !== "Deployment";
     }
-    $("clock").textContent = phase === "Deployment" ? "Before the battle" : `${clock(s.tick)} · ${Math.floor(s.tick / 60)} min`;
+    const time = $("clock");
+    const caption = phase === "Deployment" ? "Before the battle"
+      : `${clock(s.tick)} · ${phase === "Ended" ? Math.floor(s.tick / 60) + " min" : time.dataset.rate}`;
+    if (time.textContent !== caption) time.textContent = caption;
 
     const own = s.summary[s.viewer];
     if (own) {
@@ -170,7 +180,7 @@ export class Hud {
     const lines: string[] = [];
     if (u.own) {
       lines.push(`<div class="row"><span>Morale</span><div class="meter ${STATE_CLASS[u.state]}"><span style="width:${Math.round(Math.max(0, u.morale) * 100)}%"></span></div><b class="${STATE_CLASS[u.state]}">${state}</b></div>`);
-      lines.push(`<p>${esc(u.order)}${u.firing ? ` · firing on ${esc(u.firing)}` : ""}${u.melee ? " · <b class='routing'>in melee</b>" : ""}</p>`);
+      lines.push(`<p>${esc(u.order)}${u.firing ? ` · firing on ${esc(u.firing)}` : ""}${u.melee ? ` · <b class='routing'>${esc(u.pressure || "in melee")}</b>` : ""}</p>`);
       if (u.courier) lines.push(`<p class="courier">New orders arrive in ${u.courier}</p>`);
       if (u.weapon && u.ammo) {
         const { left, full } = u.ammo;
@@ -193,6 +203,7 @@ export class Hud {
       const round = (n: number) => (Math.round(n / 50) * 50).toLocaleString();
       const men = i.high - i.low < 50 ? `About ${round((i.low + i.high) / 2)} men` : `${round(i.low)} to ${round(i.high)} men`;
       lines.push(`<p>${men} · <b class="${STATE_CLASS[u.state]}">${state}</b></p>`);
+      if (u.pressure) lines.push(`<p class="warn">${esc(u.pressure)}</p>`);
       const ago = `${Math.floor(i.age / 60)}:${String(Math.round(i.age) % 60).padStart(2, "0")}`;
       lines.push(
         i.inSight

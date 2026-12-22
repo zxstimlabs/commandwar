@@ -2,6 +2,8 @@ import { Container, Graphics, Sprite, Texture } from "pixi.js";
 import type { Table } from "./table";
 import type { Vec2 } from "../generated/Vec2";
 import type { Camp } from "./camp";
+import { footprint, distanceToMark } from "./footprint";
+import { EDGES, FRONT, REAR, edgePath } from "./pressure";
 import { hash } from "./terrain";
 
 type Pen = CanvasRenderingContext2D;
@@ -160,19 +162,45 @@ function miniature(table: Table, key: string, side: number) {
   return { sprite, height, width, direction, mask };
 }
 
+/** A formation stays on the parchment. The miniature is a separate,
+ * upright annotation which can be lifted away without changing its orders. */
 export class WarPiece extends Container {
+  private readonly mark = this.addChild(new Graphics());
+  private readonly rim = this.addChild(new Graphics());
+  private rimMask = -1;
+  private readonly badge: Sprite;
+  private readonly sculpture = new Container();
+  private readonly markers: Table["art"]["markers"];
+  private points: number[] = [];
+  private halfWidth = 0;
+  private halfDepth = 0;
+  private badgeOffset = 0;
+  private iconScale = 1;
+  private readonly numeral?: Sprite;
+  private readonly iconGap = 27;
   readonly radius: number;
   readonly rise: number;
   private readonly shadow: Sprite;
-  private readonly model = new Container();
   private readonly figure?: ReturnType<typeof miniature>;
-  private readonly compass: Sprite;
-  private readonly ring = new Graphics();
-  private readonly frontageMarks = new Graphics();
-
-  constructor(table: Table, typeKey: string, tags: string[], color: number, side: number) {
+  constructor(table: Table, private readonly typeKey: string, tags: string[],
+              private readonly color: number, side: number, name = "") {
     super();
     const { art } = table;
+    this.markers = art.markers;
+    const suffix = name.split(" ").pop()!;
+    const path = Object.entries(art.emblems).find(([tag]) => tags.includes(tag))?.[1] ?? "M0 -17L17 0L0 17L-17 0Z";
+    this.badge = this.addChild(stamp("badge" + path, 56, 56, ctx => {
+      ctx.fillStyle = "#ffebba";
+      ctx.fill(new Path2D(path), "evenodd");
+    }));
+    if (this.markers?.troops?.[typeKey] !== "wedge" && this.markers?.suffixes?.includes(suffix)) {
+      this.numeral = this.addChild(stamp("numeral" + suffix, 56, 56, ctx => {
+        ctx.fillStyle = "#ffebba";
+        ctx.font = "bold 35px Georgia, serif";
+        ctx.textAlign = "center";
+        ctx.fillText(suffix, 0, 12, 47);
+      }));
+    }
     this.figure = miniature(table, typeKey, side);
     const paint = "#" + color.toString(16).padStart(6, "0");
     const ivory = art.materials?.[side] === "ivory";
@@ -191,68 +219,167 @@ export class WarPiece extends Container {
     this.shadow.setSize(r * 3.14, r * 1.49);
     const base = stamp("base" + paint + ivory + r, 2 * r + 4, r + 60, ctx => plinth(ctx, r, ivory, paint));
     base.scale.set(1 / 3, .85 / 3);
-    this.model.addChild(base);
+    this.sculpture.addChild(this.shadow, base);
     if (this.figure) {
       const { sprite, direction } = this.figure;
       sprite.scale.set(direction / 3, 1 / 3);
-      this.model.addChild(sprite);
+      this.sculpture.addChild(sprite);
     } else {
-      const path = Object.entries(art.emblems).find(([tag]) => tags.includes(tag))?.[1] ?? "M0 -17L17 0L0 17L-17 0Z";
       const coin = stamp(paint + path, 112, 112, ctx => medallion(ctx, path, paint));
       coin.scale.set(1 / 3);
       coin.y = FOOT_Y - 40;
-      this.model.addChild(coin);
+      this.sculpture.addChild(coin);
     }
-    // An inset compass needle shows the formation heading even when the
-    // sculpture would occlude a marker behind the base.
-    this.compass = stamp("heading" + paint, 48, 48, ctx => {
-      for (const [radius, fill] of [[23, "#2c1208"], [21, "#ffdf92"], [18, paint]] as const) {
-        ctx.beginPath();
-        ctx.arc(0, 0, radius, 0, Math.PI * 2);
-        ctx.fillStyle = fill;
-        ctx.fill();
-      }
-      ctx.fillStyle = "#fff6d8";
-      ctx.fill(new Path2D("M0 -16L13 11L0 5L-13 11Z"));
-    });
-    this.compass.scale.set(1 / 3);
-    this.compass.y = r * .29 + 7;
-    this.model.addChild(this.compass);
-    this.addChild(this.shadow, this.ring, this.frontageMarks, this.model);
+    this.hideMiniature();
+    this.addChild(this.sculpture);
   }
 
-  highlight(frontage: number, selected: boolean, alert?: number) {
-    const g = this.ring.clear();
-    const marks = this.frontageMarks.clear();
-    const r = this.radius;
-    this.compass.visible = selected;
+  get spanY() {
+    return Math.abs(Math.sin(this.mark.rotation)) * this.halfWidth * this.mark.scale.x + Math.abs(Math.cos(this.mark.rotation)) * this.halfDepth * this.mark.scale.y;
+  }
+
+  draw(width: number, depth: number, form: string, selected: boolean, alert?: number, routing = false) {
+    const shape = this.markers?.forms?.[form] ?? this.markers?.troops?.[this.typeKey] ?? "box";
+    const w = this.halfWidth = width / 2, h = this.halfDepth = depth / 2;
+    // A ragged rear and a trail of fragments distinguish a rout from an
+    // orderly withdrawal. Only the remaining core is a pointer target.
+    const { points, front } = routing ? {
+      points: [-w,-h, w,-h, w,h*.75, w*.56,h*.45, w*.3,h, -.1*w,.64*h, -.5*w,h, -w,h*.6], front: 1,
+    } : footprint(shape, w, h);
+    this.points = points;
+    this.rimMask = -1;
+    const g = this.mark.clear();
+    const dark = 0x170e0b, gold = 0xffdf96;
     if (selected) {
-      g.ellipse(0, 16, r + 10, r * .34 + 12).stroke({ width: 10, color: 0x341603, alpha: .55 });
-      g.ellipse(0, 16, r + 10, r * .34 + 12).stroke({ width: 6, color: 0xfff4ce });
-      for (const x of [-frontage / 2, frontage / 2]) {
-        marks.circle(x, 0, 7).fill(0x462311);
-        marks.circle(x, 0, 4).fill(0xffe39d);
+      g.poly(points).stroke({ color: 0x563715, width: 21, join: "round" });
+      g.poly(points).stroke({ color: 0xfff4bf, width: 16, join: "round" });
+    }
+    g.poly(points).fill(this.color).stroke({ color: dark, alpha: .74, width: 5, join: "round" });
+    g.poly(points).fill({color: dark, alpha: .16});
+    const inset = points.map((v, i) => v * (1 - Math.min(.28, (i % 2 ? 5 / h : 6 / w))));
+    g.poly(inset).stroke({ width: 2, color: gold, alpha: .7, join: "round" });
+    g.poly(inset.slice(0, (front + 1) * 2), false)
+      .stroke({ color: alert ?? gold, width: 6, join: "round", cap: "round" });
+    const arrow = [-14, -h-9, 0, -h-21, 14, -h-9];
+    g.poly(arrow, false).stroke({ color: dark, width: 9, join: "round", cap: "round" });
+    g.poly(arrow, false).stroke({ color: 0xffefbb, width: 4, join: "round", cap: "round" });
+    if (routing) {
+      for (const x of [-.88, -.46, -.21, .42, .76]) {
+        const y = h + 11 + Math.abs(Math.sin(x * 14)) * 17;
+        g.poly([x*w, y-6, x*w+8, y-4, x*w+2, y+6, x*w-4, y+1]).fill(this.color).stroke({width: 1, color: dark});
+      }
+    } else if (shape === "box" && w >= (this.numeral ? 80 : 57)) {
+      for (const sign of [-1, 1]) for (let i = 0; i < 3; i++)
+        g.circle(sign * (w - 16 - i * 12), 0, 3).fill(gold);
+    }
+    this.badgeOffset = shape === "wedge" ? h * .19 : 0;
+    const scale = Math.max(.1, Math.min(1.26, (depth - 12) / (shape === "wedge" ? 61 : 55),
+      (width - 10) / (this.numeral ? 110 : 58)));
+    this.iconScale = scale;
+  }
+
+  /** Draw all threatened sides together. The brighter inner stroke stays
+   * legible against either army, even with the pulsing disabled. */
+  pressure(mask: number, pulse: number) {
+    const g = this.rim;
+    g.visible = mask !== 0;
+    if (!mask) return;
+    g.alpha = .88 + .12 * Math.sin(pulse);
+    g.rotation = this.mark.rotation;
+    g.scale.copyFrom(this.mark.scale);
+    if (mask === this.rimMask) return;
+    this.rimMask = mask;
+    g.clear();
+    for (const edge of EDGES) {
+      if (!(mask & edge)) continue;
+      const { path, nx, ny } = edgePath(this.points, edge, this.halfWidth, this.halfDepth);
+      if (path.length < 4) continue;
+      const color = edge === FRONT ? 0xff9b20 : 0xff3225;
+      for (const [width, ink] of [[15, 0x53180a], [11, color], [3, 0xffedb8]]) {
+        g.poly(path, false).stroke({ color: ink, width, cap: "round", join: "round" });
+      }
+      if (edge === FRONT) continue;
+      // Inward points distinguish flanks and rear without relying on colour.
+      // Seat both rear marks on the contour, clear of the unit emblem.
+      for (const fraction of edge === REAR ? [.25, .75] : [.5]) {
+        const i = Math.round((path.length / 2 - 1) * fraction) * 2;
+        const x = path[i], y = path[i + 1];
+        const point = [x - nx*8, y - ny*8, x + nx*10 - ny*10, y + ny*10 + nx*10,
+          x + nx*10 + ny*10, y + ny*10 - nx*10];
+        g.poly(point).fill(0xfff1c0).stroke({ width: 3, color: 0x911a0b, join: "round" });
       }
     }
-    if (alert) g.ellipse(0, 17, r + 4, r * .31 + 6).stroke({ width: 6, color: alert });
+  }
+
+  /** Clear both the figure and its hit area on the first battle frame,
+   * even if the player starts while hovering or zoomed in. */
+  hideMiniature() {
+    this.sculpture.visible = false;
+    this.sculpture.alpha = 0;
+  }
+
+  /** Prefer the right edge. If another emblem is there, use the left.
+   * Automatic pieces yield to crowded lines. A player's focus always wins. */
+  reveal(focus: boolean, auto: boolean, neighbours: Combatant[], blend: number) {
+    const layer = this.sculpture;
+    const size = focus ? .94 : .56;
+    let show = focus || auto;
+    if (show) {
+      const angle = this.mark.rotation;
+      const dx = Math.cos(angle), dy = Math.sin(angle);
+      const clearance = this.numeral ? 52 * this.badge.scale.x * 3 : 34;
+      const reach = Math.max(this.halfWidth * this.mark.scale.x, this.radius * size + clearance);
+      const at = this.parent!;
+      const room = (sign: number) => {
+        let nearest = Infinity;
+        for (const other of neighbours) {
+          if (other.body === at) continue;
+          const x = other.body.x - at.x - dx * reach * sign;
+          const y = other.body.y - at.y - dy * reach * sign;
+          nearest = Math.min(nearest, x*x + y*y);
+        }
+        return nearest;
+      };
+      const preferred = dx < 0 ? -1 : 1;
+      const right = room(preferred), left = room(-preferred);
+      const limit = (this.radius * size + 62) ** 2;
+      if (!focus && Math.max(left, right) < limit) show = false;
+      if (show) {
+        const offset = preferred * (right < limit && left > right ? -reach : reach);
+        layer.x = dx * offset;
+        layer.y = dy * offset + this.rise * size * .43 + 10;
+      }
+    }
+    layer.alpha += (Number(show) - layer.alpha) * blend;
+    layer.visible = layer.alpha > .015;
+    if (layer.visible) {
+      if (show) layer.scale.set(layer.scale.x + (size - layer.scale.x) * blend);
+      layer.pivot.y = (layer.alpha - 1) * 32;
+    }
   }
 
   pick(dx: number, dy: number, slop: number) {
-    // Invert the rigid body's lift and lean to pick its visible silhouette.
-    const { x, y } = this.model.localTransform.applyInverse({ x: dx - this.x, y: dy - this.y });
+    const point = { x: dx - this.x, y: dy - this.y };
+    const local = this.mark.localTransform.applyInverse(point);
+    const dist = distanceToMark(this.points, local.x, local.y);
+    if (!dist) return 0;
+    const near = dist < slop * slop ? dist : Infinity;
+    if (!this.sculpture.visible || this.sculpture.alpha < .35) return near;
+    const { x, y } = this.sculpture.localTransform.applyInverse(point);
     const r = this.radius;
-    if ((x / (r + slop)) ** 2 + ((y - 5) / (r * .29 + 16 + slop)) ** 2 <= 1)
-      return x * x + y * y;
-    if (!this.figure) return Math.hypot(x, y + 40 - FOOT_Y) <= 40 ? 0 : Infinity;
+    if ((x / r) ** 2 + ((y - 5) / (r * .29 + 16)) ** 2 <= 1) return 0;
+    if (!this.figure) return Math.hypot(x, y + 40 - FOOT_Y) <= 40 ? 0 : near;
     const { direction, height, width, mask } = this.figure;
     const u = Math.floor((.5 + direction * x / width) * MASK_SIZE);
     const v = Math.floor((y + this.rise) / height * MASK_SIZE);
-    return u >= 0 && u < MASK_SIZE && v >= 0 && v < MASK_SIZE && mask[(v * MASK_SIZE + u) * 4 + 3] > 40 ? 0 : Infinity;
+    return u >= 0 && u < MASK_SIZE && v >= 0 && v < MASK_SIZE && mask[(v * MASK_SIZE + u) * 4 + 3] > 40 ? 0 : near;
   }
 
   orient(angle: number, at: Vec2, light?: Camp["light"]) {
-    this.frontageMarks.rotation = angle;
-    this.compass.rotation = angle;
+    this.mark.rotation = angle;
+    this.compress(1, 1);
+    this.position.set(0, 0);
+    if (!this.sculpture.visible) return;
     let x = 5, y = 18;
     if (light?.intensity) {
       const dx = at.x - light.x, dy = at.y - light.y;
@@ -262,19 +389,35 @@ export class WarPiece extends Container {
       y += dy * amount;
     }
     this.shadow.position.set(x, y);
-    this.position.set(0, 0);
-    this.rock(0, 0);
   }
 
-  rock(tilt: number, lift: number) {
-    this.model.rotation = tilt;
-    this.model.y = -lift;
-    this.shadow.alpha = 1 - Math.min(.6, lift / 44);
+  compress(sx: number, sy: number) {
+    const angle = this.mark.rotation;
+    this.mark.scale.set(sx, sy);
+    if (this.rim.visible) this.rim.scale.set(sx, sy);
+    const size = Math.min(this.iconScale, (this.halfWidth * 2 * sx - 6) / (this.numeral ? 110 : 58),
+      (this.halfDepth * 2 * sy - 6) / 52);
+    this.badge.scale.set(Math.max(.1, size) / 3);
+    this.numeral?.scale.copyFrom(this.badge.scale);
+    // The pair follows the long axis, while each glyph stays upright.
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    const gap = this.numeral ? this.iconGap * this.badge.scale.x * 3 * (dx < 0 ? -1 : 1) : 0;
+    this.badge.position.set(-dx * gap - dy * this.badgeOffset * sy, -dy * gap + dx * this.badgeOffset * sy);
+    this.numeral?.position.set(dx * gap, dy * gap);
+  }
+
+  /** Nearest point on the oriented marker bounds, in map coordinates. */
+  nearest(center: Vec2, p: Vec2) {
+    const c = Math.cos(this.mark.rotation), s = Math.sin(this.mark.rotation);
+    const w = this.halfWidth * this.mark.scale.x, h = this.halfDepth * this.mark.scale.y;
+    const dx = p.x - center.x, dy = p.y - center.y;
+    const x = Math.max(-w, Math.min(w, dx * c + dy * s));
+    const y = Math.max(-h, Math.min(h, dy * c - dx * s));
+    return { x: center.x + x*c - y*s, y: center.y + x*s + y*c };
   }
 }
 
 type Combatant = { body: Container; token?: WarPiece };
-type Clash = { start: number; period: number; target: Combatant; counter: boolean; joined: number };
 
 /** Choreography runs on the local presentation clock. Only the visible
  * pair moves, with no change to either reported position or combat state. */
@@ -282,96 +425,75 @@ export class Clashes {
   readonly effects = new Container();
   private readonly sparks = this.effects.addChild(new Graphics());
   private readonly flashes: Sprite[] = [];
-  private readonly engagements = new Map<number, Clash>();
-  private readonly reacting = new Set<Combatant>();
   private used = 0;
   private time = 0;
   private last = performance.now();
   private readonly reduce = matchMedia("(prefers-reduced-motion: reduce)");
 
-  frame(running: boolean) {
+  get elapsed() { return this.time; }
+
+  frame(running: boolean, deploying: boolean, rate: number) {
     const now = performance.now();
     const dt = Math.min(80, now - this.last);
-    if (running) this.time += dt;
+    // Let the fronts brace between blows at real time. Cap the effect rate
+    // during fast-forward so the flashes stay distinct.
+    if (running) this.time += dt * Math.min(1, rate * .6);
     this.last = now;
     this.sparks.clear();
-    this.reacting.clear();
     for (let i = 0; i < this.used; i++) this.flashes[i].visible = false;
     this.used = 0;
-    return this.reduce.matches || !running ? 1 : 1 - Math.exp(-dt / 95);
+    return this.reduce.matches || (!running && !deploying) ? 1 : 1 - Math.exp(-dt / (deploying ? 52 : 95));
   }
 
   pulse(table: boolean) {
     return this.reduce.matches ? 1 : (table ? this.time : performance.now()) / 180;
   }
 
-  strike(i: number, unit: Combatant, target?: Combatant) {
-    if (!target || this.reduce.matches || this.reacting.has(target)) {
-      this.engagements.delete(i);
-      return;
-    }
-    // A piece in a scrum can only be knocked back by one opponent at a time.
-    this.reacting.add(target);
-    let clash = this.engagements.get(i);
-    if (!clash || clash.target !== target || this.time - clash.start >= clash.period) {
-      const previous = clash?.target === target ? clash : undefined;
-      clash = {
-        start: this.time, period: 1270 + (i * 293) % 580, target,
-        counter: previous ? !previous.counter : false, joined: previous?.joined ?? this.time,
-      };
-      this.engagements.set(i, clash);
-    }
-    const t = (this.time - clash.start) / 1000;
-    const attacker = clash.counter ? target : unit;
-    const defender = clash.counter ? unit : target;
+  /** One impulse per observed shock charge. Continuing melee only lights
+   * the affected edges. A block pressed on several sides stays anchored. */
+  strike(attacker: Combatant, defender: Combatant, t: number, seed: number, anchored: boolean) {
+    if (this.reduce.matches) return;
     const a = attacker.token, b = defender.token;
     if (!a || !b) return;
     const from = attacker.body, to = defender.body;
     const dx = to.x - from.x, dy = to.y - from.y;
     const angle = Math.atan2(dy, dx);
     const nx = Math.cos(angle), ny = Math.sin(angle);
-    // Closely packed formations can have overlapping bases. Give the pair
-    // a small amount of room to trade blows about their shared midpoint.
-    const distance = Math.hypot(dx, dy);
-    const width = a.radius * from.scale.x + b.radius * to.scale.x;
-    const height = (dy > 0 ? b.rise * to.scale.x : a.rise * from.scale.x) + 20;
-    const space = Math.hypot(nx * width, ny * height);
-    const part = Math.min(27, Math.max(0, (space + 7 - distance) * .5)) *
-      Math.min(1, (this.time - clash.joined) / 180);
-    a.position.set(-nx * part / from.scale.x, -ny * part / from.scale.x);
-    b.position.set(nx * part / to.scale.x, ny * part / to.scale.x);
+    // A short impulse keeps each flat front aligned to its reported location.
+    const travel = Math.min(13, Math.hypot(dx, dy) * .17);
     if (t > 1.05) return;
-    const travel = Math.max(11, Math.min(46, distance + part * 2 - width * Math.hypot(nx, ny * .52) + 5));
-    const side = Math.abs(nx) > .28 ? Math.sign(nx) : (i % 2 ? 1 : -1);
     const u = t - .30;
-    // Load up, spring off the table, then meet the other piece at the rim.
+    // Draw back briefly before the two fronts meet.
     if (u < 0) {
       const load = Math.sin(Math.min(1, t / .18) * Math.PI / 2) ** 2;
       const drive = Math.max(0, (t - .18) / .12);
-      const push = -21 * load + (21 + travel) * drive * drive;
-      a.position.set(nx * (push - part) / from.scale.x, ny * (push - part) / from.scale.x);
-      a.rock(side * (-.15 * load + .34 * drive), 7 * load + 19 * Math.sin(Math.PI * drive));
-      b.rock(-side * .045 * load, 0);
+      const push = -6 * load + (6 + travel) * drive * drive;
+      a.position.set(nx * push / from.scale.x, ny * push / from.scale.x);
       return;
     }
-    // Damped recoil. The heavier base resists the hit and settles sooner.
+    // A short, damped recoil keeps the two fronts legible.
     const rebound = Math.exp(-7 * u) * Math.cos(22 * u);
     const shock = Math.exp(-6.5 * u) * Math.sin(19 * u);
     const mass = Math.min(1.35, a.radius / b.radius);
-    const knock = part + (48 * shock + 14 * Math.sin(10 * u) * Math.exp(-5 * u)) * mass;
-    const lunge = travel * rebound - part;
+    const knock = (13 * shock + 4 * Math.sin(10 * u) * Math.exp(-5 * u)) * mass;
+    const lunge = travel * rebound;
     a.position.set(nx * lunge / from.scale.x, ny * lunge / from.scale.x);
-    b.position.set(nx * knock / to.scale.x, ny * knock / to.scale.x);
-    a.rock(side * (.19 * rebound - .23 * shock), 7 * Math.abs(rebound));
-    b.rock(side * (.52 * shock * mass - .045 * rebound), 25 * Math.abs(shock) * mass);
-    const cx = (from.x + to.x + nx * travel) / 2;
-    const cy = (from.y + to.y + ny * travel) / 2;
-    this.impact(cx, cy, angle, u, i + clash.start * .012);
+    if (!anchored) b.position.set(nx * knock / to.scale.x, ny * knock / to.scale.x);
+    // A flank strike can be far from the midpoint between two centres.
+    // Project onto both edges to seat the flash at their meeting point.
+    if (u > .75) return;
+    let cx = (from.x + to.x) / 2, cy = (from.y + to.y) / 2;
+    for (let pass = 0; pass < 4; pass++) {
+      const p = a.nearest(from, { x: cx, y: cy });
+      const q = b.nearest(to, { x: cx, y: cy });
+      cx = (p.x + q.x) / 2;
+      cy = (p.y + q.y) / 2;
+    }
+    this.impact(cx, cy, angle, u, seed);
   }
 
   private impact(cx: number, cy: number, angle: number, u: number, seed: number) {
     const g = this.sparks;
-    const y = cy - 14;
     if (u < .23) {
       let flash = this.flashes[this.used];
       if (!flash) {
@@ -389,14 +511,21 @@ export class Clashes {
       }
       this.used++;
       flash.visible = true;
-      flash.position.set(cx, y);
+      flash.position.set(cx, cy);
       flash.setSize(145 + 220 * u);
       flash.alpha = (1 - u / .23) ** 2;
     }
     const spread = 1 - Math.exp(-6 * u);
     if (u < .39) {
       const r = 14 + spread * 90;
-      g.ellipse(cx, cy + 15, r, r * .45).stroke({ color: 0xffe2a3, width: 4, alpha: .8 * (1 - u / .39) ** 2 });
+      g.ellipse(cx, cy, r, r * .45).stroke({ color: 0xffe2a3, width: 4, alpha: .8 * (1 - u / .39) ** 2 });
+    }
+    // A short line of light runs along the seam as the two fronts meet.
+    if (u < .26) {
+      const reach = 12 + spread * 66;
+      const x = Math.sin(angle) * reach, y = Math.cos(angle) * reach;
+      g.moveTo(cx - x, cy + y).lineTo(cx + x, cy - y)
+        .stroke({ color: 0xffefb8, width: 7, alpha: (1 - u / .26) ** 2, cap: "round" });
     }
     for (let j = 0; j < 14; j++) {
       const a = angle + j * 2.4 + seed;
@@ -411,7 +540,7 @@ export class Clashes {
       if (u >= life) continue;
       const p = u / life;
       const x = cx + vx * r * p;
-      const sy = y + vy * r * p * .6 - r * 2.2 * p * (1 - p);
+      const sy = cy + vy * r * p * .6 - r * 2.2 * p * (1 - p);
       const tail = Math.min(.16, p) * r;
       const tx = x - vx * tail, ty = sy - (vy * .6 - 2.2 * (1 - 2 * p)) * tail;
       g.moveTo(tx, ty).lineTo(x, sy).stroke({ width: 6, color: 0xff7b12, alpha: .8 * (1 - p) });

@@ -56,6 +56,7 @@ export class CampHands {
   private enabled = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   private nextVisit = performance.now() + 6500;
   private leftFlank = true;
+  private followUp?: { at: Vec2; when: number };
   private gesture?: { idle?: boolean; pointing: boolean; at: Vec2; start: number; release: number; side: number };
 
   constructor(private readonly view: BattleView, art: { general: string; advisor: string }) {
@@ -73,6 +74,7 @@ export class CampHands {
   }
 
   clear() {
+    this.followUp = undefined;
     this.gesture = undefined;
     this.general.node.hidden = this.advisor.node.hidden = true;
     this.stage.classList.remove("gripping");
@@ -91,6 +93,13 @@ export class CampHands {
     this.stage.classList.add("gripping");
   }
 
+  place(at: Vec2, flank?: Vec2) {
+    if (!this.enabled || !this.general.ready) return;
+    this.grip(at);
+    if (this.gesture) this.gesture.release = performance.now() + 430;
+    if (flank) this.followUp = { at: flank, when: performance.now() + 650 };
+  }
+
   release() {
     const g = this.gesture;
     if (g && !g.pointing && !Number.isFinite(g.release)) g.release = performance.now();
@@ -106,6 +115,7 @@ export class CampHands {
   }
 
   interrupt() {
+    this.followUp = undefined;
     const now = performance.now();
     this.nextVisit = Math.max(this.nextVisit, now + 6500);
     if (this.gesture?.idle) this.gesture.release = Math.min(this.gesture.release, now);
@@ -113,6 +123,7 @@ export class CampHands {
 
   draw(quiet: boolean) {
     const now = performance.now();
+    if (this.followUp && now >= this.followUp.when) this.point(this.followUp.at);
     if (quiet && this.enabled && this.advisor.ready && !this.gesture && now > this.nextVisit && !document.hidden) {
       const zone = this.view.info.sides[this.view.viewer].deploy_zone;
       this.point({

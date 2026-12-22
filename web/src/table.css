@@ -105,11 +105,15 @@
   .table #begin { padding: 9px; font-size: 11px; }
   .table #end .panel { min-width: 0; max-width: 100vw; overflow: auto; }
 }
+@media (max-width: 890px) {
+  .table[data-phase="Battle"] #era { display:none; }
+  .table #clock { font-size:12px; white-space:nowrap; }
+}
 @media (max-width: 610px) {
   .table #speed { flex: 1 0 100%; }
   .table #speed button { flex: auto; min-height: 34px; padding-inline: 3px; }
   .table #clock { font-size: 11px; }
-  .table[data-phase="Battle"] #era { display: none; }
+
   .table:not(.wide) #map-tools button:not(#toggle-side) { display: none; }
   .table.wide #map-tools { order: 2; margin-left: auto; }
   .table.wide #map-tools button { background: #181818; }
@@ -119,3 +123,43 @@
 }
 
 #app:not(.camp) .camp-help { display: none; }
+
+/* The writing kit stays on the rail. Its marks live on the moving parchment. */
+#stage :is(#plan-toggle,#ink-tools,#note-form):not([hidden]) {
+  position:absolute; z-index:5; display:flex; align-items:center; gap:3px;
+  background:linear-gradient(#452815,#211006 68%,#311a0d);
+  border:1px solid #b38347; box-shadow:inset 0 0 0 2px #241309, 0 3px 9px #16070399;
+  color:#ffe3a6; font: bold 14px Georgia,serif; padding:5px;
+}
+#stage #plan-toggle:not([hidden]) { right:12px; bottom:10px; padding:6px 12px; gap:6px; }
+#stage #plan-toggle[aria-expanded=true] { display:none; }
+#stage #ink-tools { bottom:9px; right:10px; max-width:calc(100% - 20px); flex-wrap:wrap; justify-content:center; }
+#stage :is(#ink-tools,#note-form) button {
+  font: bold 13px Georgia,serif; padding:6px 9px; border:1px solid transparent; background:transparent; color:#f4deb4;
+}
+#stage :is(#ink-tools,#note-form) button:is(:hover,[aria-pressed=true]), #stage #plan-toggle:hover {
+  background:#773522; color:#fff3d0; border-color:#cf9957;
+}
+#stage #ink-tools [data-ink] { padding:4px; }
+#ink-tools [data-ink]::before {
+  display:block; content:""; width:17px; height:17px; border:1px solid #edc58b;
+  background:radial-gradient(circle at 30% 20%,#fff9,transparent 34%), var(--pigment); border-radius:50%;
+}
+#stage #ink-tools button:disabled { opacity:.45; }
+#stage #note-form { max-width:calc(100% - 10px); }
+#note-form input { background:#ffe3ad; border:1px solid #74421d; min-width:0; padding:6px; color:#361d0e; font: italic 16px Georgia,serif; }
+#stage:has(#ink-tools:not([hidden])) #cursor { display:none; }
+@media(max-width:520px) {
+  #stage #ink-tools button { padding:5px 4px; }
+  #stage #ink-tools [data-ink] { padding:2px; }
+  #stage #cursor { max-width:calc(100% - 110px); white-space:normal; }
+}
+.table #map {
+  --nib: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='32' height='32'%3E%3Cpath d='M3 26Q5 4 30 1L24 11L18 13L23 13Q18 20 7 24L23 7Q9 20 2 31H1Z' fill='%23ffdfa2' stroke='%23332114' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E") 1 30, crosshair;
+}
+
+@media (max-width: 380px) {
+  .table #speed { gap:2px; }
+  .table #speed button { font-size:11px; padding-inline:2px; }
+  .table #speed #pause { min-width:48px; }
+}

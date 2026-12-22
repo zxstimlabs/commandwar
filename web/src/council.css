@@ -1,12 +1,12 @@
 #app:not(.rts) .rts-help { display:none; }
 /* Bronze frame, stained wood and painted standards for illustrated war packs. */
 #app.table.rts {
-  --dock: clamp(208px, 26vh, 236px);
+  --dock: clamp(174px, 20vh, 210px);
   grid-template-columns: minmax(0,1fr);
   grid-template-rows: auto minmax(0,1fr) var(--dock);
 }
 #app.rts.wide { grid-template-rows: auto minmax(0,1fr); }
-.rts #topbar { grid-column: 1; min-height: 56px; }
+.rts #topbar { grid-column: 1; min-height: 46px; padding-block: 3px; }
 .rts #toggle-side svg { transform: rotate(90deg); }
 .rts.aiming canvas { cursor: crosshair !important; }
 .rts #side {
@@ -24,7 +24,7 @@
   border-image: var(--metal) 1;
   display: grid;
   grid-template-columns:minmax(0,1fr);
-  grid-template-rows: 36px minmax(0,1fr);
+  grid-template-rows: 32px minmax(0,1fr);
   box-shadow: 0 -3px 9px #0b0504b5, inset 0 -5px 14px #120801;
   position: relative;
   z-index: 1;
@@ -75,7 +75,7 @@
   display:grid;
   grid-template-columns:minmax(292px,29%) minmax(0,1fr) minmax(243px,24%);
   gap:clamp(10px,1.5vw,28px);
-  padding:14px clamp(10px,1.5vw,28px) 16px;
+  padding:8px clamp(10px,1.5vw,28px) 10px;
   max-width:1770px;
   width:100%;
   margin:auto;
@@ -219,6 +219,16 @@
 .rts #commands .send-row { flex-wrap:nowrap; }
 .rts #commands #send-directive { background:var(--faction); }
 .rts #end { z-index:5; }
+@media (min-width:841px) and (max-height:970px) {
+  .rts #readout strong { font-size:17px; }
+  .rts #readout small { margin:0; font-size:13px; }
+  .rts #readout .gauge, .rts #readout .details { margin-top:3px; }
+  .rts #side #portrait { padding-block:3px; grid-template-columns:min(38%,119px) minmax(0,1fr); }
+  .rts #side .painting i { width:max(100%,112px); }
+  .rts #side #banners i { width:max(100%,106px); }
+  .rts #side #commands { padding-block:6px; }
+  .rts #commands #roster { grid-template-rows:repeat(2,minmax(54px,1fr)); }
+}
 @media (max-width:1200px) {
   .rts #side #troops { grid-template-columns: minmax(244px,28%) minmax(0,1fr) minmax(208px,24%); gap:10px; padding-inline:10px; }
   .rts #side #portrait { grid-template-columns:37% minmax(0,1fr); padding:5px; gap:7px; }

@@ -17,6 +17,8 @@
         "recall": (name: "Recall", link: "horn"),
     },
     modifiers: {
+        // A mounted charge into a deployed infantry line hits morale once.
+        "mounted_shock": (when: (attacker: "mounted", target: "foot", target_formation: "line", attack: Charge), impact: 1.25),
         "let_them_through": (when: (attacker: "elephant", target_formation: "open", attack: Charge), impact: 0.35),
         "trample_ranks": (when: (attacker: "elephant", target_formation: "deep", attack: Charge), impact: 1.3),
         "screen": (when: (attacker: "screen", target: "elephant", attack: Fire), shock: 1.6),

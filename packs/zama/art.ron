@@ -10,6 +10,17 @@
             planning: "planning.jpg", battle: "battle.jpg", map: "plain.jpg",
             materials: ["ivory", "walnut"],
             hands: (general: "general.webp", advisor: "advisor.webp"),
+            ink: (guard: ["#8b2817", "#16455a"], advance: "#353429", attack: "#912913"),
+            markers: (
+                shock_tags: ["mounted", "elephant"],
+                // Silhouettes fit the reported footprint. Orders still use blocks.ron.
+                troops: {
+                    "equites": "wedge", "numidians": "wedge", "punic_horse": "wedge",
+                    "elephants": "round", "triarii": "chevron", "veterans": "chevron",
+                },
+                forms: {"deep": "box"},
+                suffixes: ["I", "II", "III", "IV", "V", "VI"],
+            ),
             // Crops in pixels, standing heights in table units.
             miniatures: (
                 file: "miniatures.webp", mirror_sides: [1],
@@ -47,7 +58,7 @@
             camp: (
                 lamp: "lamp.webp",
                 // Aim the wick in toward the field from the far edge of the table.
-                lamp_placement: (edge: "top", x: 0.13, offset_y: 70, width: 500, wick_right: true, angle: 14),
+                lamp_placement: (edge: "top", x: 0.13, offset_y: 24, beside: true, width: 500, wick_right: true, angle: 14),
                 compass: (x: 2540, y: 150),
                 // Location of the fixed wick in battle.jpg, measured from the top right.
                 battle_wick: (x: 316, y: 54),

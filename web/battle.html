@@ -59,15 +59,35 @@
         </div>
         <div id="speed" role="group" aria-label="Battle speed">
           <button id="pause" title="Pause (Space)">Pause</button>
-          <button data-speed="0" title="Slow (1) · 5 battle seconds per second">Slow</button>
-          <button data-speed="1" title="Normal (2) · 10 battle seconds per second">Normal</button>
-          <button data-speed="2" title="Fast (3) · 20 battle seconds per second">Fast</button>
-          <button data-speed="3" title="Very fast (4) · 40 battle seconds per second">Very fast</button>
+          <button data-speed="0">Slow</button>
+          <button data-speed="1">Normal</button>
+          <button data-speed="2">Fast</button>
+          <button data-speed="3">Very fast</button>
+          <button data-speed="4">Super fast</button>
         </div>
       </header>
 
       <main id="stage">
         <div id="map"></div>
+        <button id="plan-toggle" hidden aria-expanded="false" aria-controls="ink-tools" title="Draw on the map (P)">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M3 18Q2 5 22 1L18 8L12 10L16 10Q13 16 6 17L17 5Q8 12 2 23L1 22Z"/></svg>
+          Plan
+        </button>
+        <div id="ink-tools" role="group" aria-label="Plan on the map" hidden>
+          <button data-pen="quill" aria-pressed="true" title="Draw freehand">Quill</button>
+          <button data-pen="arrow" aria-pressed="false" title="Sketch a route">Arrow</button>
+          <button data-pen="note" aria-pressed="false" title="Write a note">Note</button>
+          <button data-ink="0x422413" style="--pigment:#422413" aria-pressed="true" aria-label="Sepia ink"></button>
+          <button data-ink="0x932212" style="--pigment:#932212" aria-pressed="false" aria-label="Red ink"></button>
+          <button data-ink="0x10445d" style="--pigment:#10445d" aria-pressed="false" aria-label="Blue ink"></button>
+          <button data-pen="erase" aria-pressed="false" title="Erase a mark or note">Erase</button>
+          <button id="ink-undo" disabled title="Undo last annotation">Undo</button>
+          <button id="ink-close" title="Return to command (Esc)">Done</button>
+        </div>
+        <form id="note-form" hidden>
+          <input id="note-text" aria-label="Map note" placeholder="Write on the map…" maxlength="84" autocomplete="off" required />
+          <button>Add</button><button type="button" id="note-cancel" aria-label="Cancel note">×</button>
+        </form>
         <div id="deploy-banner">
           <b>Deployment.</b> Drag your units within your deployment zone (Q/E to turn them). Right-click to give opening
           orders; they are carried out the moment the battle starts. Drag your general's flag to choose your command
@@ -132,13 +152,16 @@
             <dt>Select</dt><dd>Click a unit · Shift-click to add · Shift-drag a box</dd>
             <dt>Move</dt><dd>Right-click the ground (groups keep their shape)</dd>
             <dt>Attack</dt><dd>Right-click a visible enemy</dd>
+            <dt class="rts-help">Melee</dt><dd class="rts-help">Amber marks frontal contact. Red marks a flank with one inward point or the rear with two. Several edges can light at once.</dd>
             <dt>Hold</dt><dd>H</dd>
+            <dt class="rts-help">Line</dt><dd class="rts-help">Right-drag to deploy a line or order a march. Wheel changes formation. Reverse the drag or tap X to flip. Shift keeps spacing. Esc cancels.</dd>
+            <dt class="rts-help">Plan</dt><dd class="rts-help">P opens the quill. Draw or write on the map. Notes stay for this battle. Hold marks a defensive line with a shield.</dd>
             <dt>Formation</dt><dd>R for the next formation the unit knows (line, column, square…). It stands still while it re-forms.</dd>
             <dt>General</dt><dd>Click his flag (or G), then right-click. A general close behind the line means faster messengers and steadier troops.</dd>
-            <dt>Camera</dt><dd>Drag the map · scroll or pinch to zoom · WASD · F to fit</dd>
+            <dt>Camera</dt><dd>Middle-drag or WASD to pan · scroll or pinch to zoom · F to fit</dd>
             <dt class="rts-help">Cards</dt><dd class="rts-help">Select a troop type. Click again to cycle blocks, Shift-click to combine groups, or click the large portrait for a full report.</dd>
             <dt class="camp-help">Table</dt><dd class="camp-help">Click the lamp or a bronze weight. Click the compass, then two points to measure. Esc or right-click to finish.</dd>
-            <dt>Time</dt><dd>Space to pause or resume · 1 Slow · 2 Normal · 3 Fast · 4 Very fast</dd>
+            <dt>Time</dt><dd>Space to pause or resume · 1 Slow (½×) · 2 Normal (real time) · 3 Fast (4×) · 4 Very fast (20×) · 5 Super fast (120×)</dd>
           </dl>
         </section>
       </aside>

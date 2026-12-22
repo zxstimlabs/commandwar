@@ -32,6 +32,8 @@ const TASKS: [Task; 7] =
 pub struct Battle {
     game: Game,
     viewer: SideId,
+    // Already projected into the viewer's picture at the time of the charge.
+    charges: Vec<[u32; 3]>,
 }
 
 fn js_err(e: impl std::fmt::Display) -> JsError {
@@ -85,7 +87,7 @@ impl Battle {
             return Err(JsError::new("viewer side does not exist"));
         }
         let ais: Vec<SideId> = ai_sides.into_iter().map(SideId).collect();
-        Ok(Battle { game: Game::new(world, &ais, u64::from(seed)), viewer: SideId(viewer) })
+        Ok(Battle { game: Game::new(world, &ais, u64::from(seed)), viewer: SideId(viewer), charges: Vec::new() })
     }
 
     /// Static battle description for the viewer (`BattleInfo` as JSON).
@@ -125,12 +127,66 @@ impl Battle {
     pub fn step(&mut self, ticks: u32) -> Result<String, JsError> {
         let mut events = Vec::new();
         for _ in 0..ticks.max(1) {
-            events.extend(self.game.step());
+            let tick = self.game.step();
+            // Check visibility on the actual tick, even when fast-forwarding.
+            for event in &tick {
+                if let Event::Charge { unit, target, .. } = event
+                    && let Some([own, contact]) = self.visible_pair(*unit, *target)
+                {
+                    self.charges.push([own, contact, if own == unit.0 { 1 } else { 2 }]);
+                }
+            }
+            events.extend(tick);
             if self.game.world.phase != Phase::Battle {
                 break;
             }
         }
         serde_json::to_string(&self.known(events)).map_err(js_err)
+    }
+
+    /// Never send the opposing unit ID or a pairing inferred from old reports.
+    /// Require both observations from the same recent sighting by the general.
+    fn visible_pair(&self, a: UnitId, b: UnitId) -> Option<[u32; 2]> {
+        let w = &self.game.world;
+        let picture = w.picture(self.viewer);
+        let (own, enemy) = if w.unit(a).side == self.viewer { (a, b) } else { (b, a) };
+        let entry = picture.own.get(&own)?;
+        let contact = picture.contact(picture.contact_of(enemy)?)?;
+        if entry.by.is_some()
+            || entry.gone.is_some()
+            || entry.seen != contact.seen
+            || w.tick.saturating_sub(entry.seen) > 2
+            || !w.unit(enemy).seen_by(self.viewer)
+            || !w.unit(enemy).active()
+            || contact.lost_at(w.tick, w)
+        {
+            return None;
+        }
+        Some([own.0, contact.id.0])
+    }
+
+    /// Triples of friendly UnitId, enemy ContactId, and kind. 0 is sustained
+    /// contact. 1 and 2 are one-shot friendly and enemy charges respectively.
+    /// Either end may hold the only link when several blocks fight one.
+    pub fn engagements(&mut self) -> Vec<u32> {
+        let w = &self.game.world;
+        let mut rows = Vec::new();
+        if w.phase == Phase::Battle {
+            for u in &w.units {
+                let Some(other) = u.melee_with else { continue };
+                let v = w.unit(other);
+                if !u.fighting() || !v.fighting() || (v.melee_with == Some(u.id) && other < u.id) {
+                    continue;
+                }
+                if let Some([own, contact]) = self.visible_pair(u.id, other) {
+                    rows.extend([own, contact, 0]);
+                }
+            }
+            rows.extend(self.charges.drain(..).flatten());
+        } else {
+            self.charges.clear();
+        }
+        rows
     }
 
     pub fn tick(&self) -> u32 {
@@ -402,5 +458,44 @@ impl Battle {
     /// Hex fingerprint of the battle state (desync detection).
     pub fn checksum(&self) -> String {
         format!("{:016x}", self.game.world.checksum())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contact_links_are_visible_deduplicated_and_charges_are_consumed_once() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+        let lib = Library::new(&cw_pack::read_dir(&root).unwrap()).unwrap();
+        let world = load_world(&lib, "zama", 7).unwrap();
+        let game = Game::new(world, &[SideId(0), SideId(1)], 7);
+        let mut battle = Battle { game, viewer: SideId(0), charges: Vec::new() };
+        battle.step(90).unwrap();
+
+        // Use two real sightings, then arrange one mutual and one incoming link.
+        let w = &battle.game.world;
+        let own = w.units.iter().find(|u| u.side == battle.viewer && u.fighting()).unwrap().id;
+        let visible: Vec<_> = w
+            .units
+            .iter()
+            .filter(|u| u.side != battle.viewer)
+            .filter_map(|u| battle.visible_pair(own, u.id).map(|pair| (u.id, pair[1])))
+            .collect();
+        let (a, first) = visible[0];
+        let (b, second) = visible[1];
+        let units = &mut battle.game.world.units;
+        units[own.0 as usize].melee_with = Some(a);
+        units[a.0 as usize].melee_with = Some(own);
+        units[b.0 as usize].melee_with = Some(own);
+        battle.charges.push([own.0, second, 2]);
+        assert_eq!(battle.engagements(), [own.0, first, 0, own.0, second, 0, own.0, second, 2]);
+        assert_eq!(battle.engagements(), [own.0, first, 0, own.0, second, 0]);
+
+        battle.game.world.units[b.0 as usize].spotted_by = 0;
+        assert_eq!(battle.engagements(), [own.0, first, 0]);
+        battle.game.world.pictures[0].own.get_mut(&own).unwrap().seen = 0;
+        assert!(battle.engagements().is_empty());
     }
 }

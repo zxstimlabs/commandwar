@@ -27,17 +27,18 @@ export async function prepareTable(def: BattleDef, viewer: number): Promise<Tabl
     img.src = asset(file) ?? "";
     return img;
   });
-  let miniatures: HTMLImageElement | undefined;
-  const sheet = art.miniatures && asset(art.miniatures.file);
-  if (sheet) {
-    miniatures = new Image();
-    miniatures.src = sheet;
-  }
+  const optional = async (file?: string) => {
+    if (!file || !asset(file)) return;
+    const img = new Image();
+    img.src = asset(file);
+    return img.decode().then(() => img).catch(() => {
+      console.warn("Could not load", file, "for", def.pack);
+      return undefined;
+    });
+  };
+  const minis = optional(art.miniatures?.file);
   try {
-    await Promise.all([paper.decode(), planning.decode(), miniatures?.decode().catch(() => {
-      console.warn("Could not load miniatures for", def.pack);
-      miniatures = undefined;
-    })]);
+    await Promise.all([paper.decode(), planning.decode(), minis]);
   } catch {
     console.warn("Could not load the table for", def.pack);
     return;
@@ -69,7 +70,7 @@ export async function prepareTable(def: BattleDef, viewer: number): Promise<Tabl
   el("briefing").after(orders);
   el("side").append(el("log"));
   const hands = art.hands && { general: asset(art.hands.general), advisor: asset(art.hands.advisor) };
-  return { paper, planning, battle: battleSurface, art, hands, lamp, miniatures };
+  return { paper, planning, battle: battleSurface, art, hands, lamp, miniatures: await minis };
 }
 
 /** Two cast bronze weights straddle opposite edges of the sheet. */

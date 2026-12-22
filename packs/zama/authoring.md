@@ -97,8 +97,7 @@ Changes to portraits and captions have no combat effects.
   map each block type key to its crop `rect: [left, top, width, height]` in
   pixels and its standing `height` in map units. Crop tightly around the
   figure without a base. The renderer fits a round base to each figure.
-  Leave room for the base when spacing ranks. The brass markers on a
-  selected piece show its formation width independently of the miniature.
+  Figures appear only during preparation, on focus or at close zoom when there is room.
   Use `mirror_sides: [1]` to face the second army's
   figures the other way. Unmapped types and uncertain reports use the
   stamped emblems. These settings have no effect on combat or line of sight.
@@ -107,12 +106,25 @@ Changes to portraits and captions have no combat effects.
   keys to cells in `troops`. Use `names` for short captions. `generals` and
   `leaders` follow side and command order. Reserve `unknown` for contacts
   whose identity is uncertain.
+- `markers.troops` maps troop keys to `box`, `wedge`, `round` or `chevron`.
+  A match in `markers.forms` overrides the troop symbol by formation key.
+  The default is `box`. All four fit the reported frontage and depth.
+  A round symbol stretches into an oval for uneven dimensions. These
+  choices only affect display and picking. Define playable formation
+  changes in the block data. Optional `markers.suffixes` lists short unit
+  name endings to display next to friendly emblems where space permits.
+- `markers.shock_tags` lists troop tags that trigger an impact animation
+  on an observed charge. Omit it for edge indicators only. Set the effect
+  on morale in the combat modifiers in [blocks.ron](blocks.ron).
+- `ink.guard` contains one defensive ink colour per side. `ink.advance`
+  and `ink.attack` colour movement and attack orders. Use hex RGB colours.
 - `vegetation` maps terrain keys to the visual treatments `trees` and
   `brush`. The terrain record defines movement and visibility.
 - `camp.lamp_placement` places the lamp outside the top or bottom `edge`.
   Its centre is a fraction `x` of the map width from the left. The distance
   `offset_y` from the edge and the lamp's `width` use map units. Set
   `wick_right` for the direction and `angle` for clockwise rotation in degrees.
+  Set `beside: true` to move it just left of the upper corner on wide tables.
 - `signal_icons` maps signal keys to button symbols. Unmapped signals
   use the standard flag. Signal range, delay and availability come from
   the pack's links and the simulation.

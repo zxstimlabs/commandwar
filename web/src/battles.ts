@@ -13,6 +13,8 @@ export const PACKS: string = JSON.stringify(
   Object.fromEntries(Object.entries(files).map(([path, text]) => [path.replace(/^.*\/packs\//, ""), text])),
 );
 
+export type MarkerShape = "box" | "round" | "wedge" | "chevron";
+
 /** Table textures, presentation and engraved symbols supplied by a pack. */
 export interface TableArt {
   assets_from?: string;
@@ -23,6 +25,13 @@ export interface TableArt {
   battle: string;
   map: string;
   materials?: ("ivory" | "walnut")[];
+  markers?: {
+    shock_tags?: string[];
+    troops?: Record<string, MarkerShape>;
+    forms?: Record<string, MarkerShape>;
+    suffixes?: string[];
+  };
+  ink?: { guard: string[]; advance: string; attack: string };
   hands?: { general: string; advisor: string };
   miniatures?: {
     file: string;
@@ -43,6 +52,7 @@ export interface TableArt {
       edge?: "top" | "bottom";
       x: number;
       offset_y: number;
+      beside?: boolean;
       width: number;
       wick_right: boolean;
       angle?: number;

@@ -17,8 +17,8 @@ function falloff() {
 
 // Light and atmosphere live in map space, including the wick on the far table.
 export class Camp {
-  readonly topInset: number;
-  readonly bottomInset: number;
+  private readonly placement: NonNullable<NonNullable<Table["art"]["camp"]>["lamp_placement"]>;
+  private readonly lampInset: number;
   readonly air = new Container();
   readonly paper: Parchment;
   readonly ruler: Ruler;
@@ -50,17 +50,13 @@ export class Camp {
     this.farFlame = this.flame(this.far);
     this.lamp.visible = false;
     // Keep the flame, smoke and contact shadow in the same local space as the bronze.
-    const placement = art.lamp_placement ?? { x: .72, offset_y: 67, width: 310, wick_right: false };
-    const top = placement.edge === "top";
-    this.lamp.position.set(map.width * placement.x, top ? -placement.offset_y : map.height + placement.offset_y);
+    const placement = this.placement = art.lamp_placement ?? { x: .72, offset_y: 67, width: 310, wick_right: false };
     this.lamp.scale.set(placement.width / 310);
     // Only the bronze rotates. Fire and rising smoke stay upright above the wick.
     this.bronze.angle = placement.angle ?? 0;
     const cos = Math.cos(this.bronze.rotation), sin = Math.sin(this.bronze.rotation);
     const extent = Math.max(.25, .4 * Math.abs(sin) + .1);
-    const inset = placement.offset_y + placement.width * extent + (top ? 27 : 12);
-    this.topInset = top ? inset : 60;
-    this.bottomInset = top ? 60 : inset;
+    this.lampInset = placement.offset_y + placement.width * extent + 12;
     const shadow = this.spot(this.lamp, 0x160900, 435, 222, false);
     shadow.rotation = this.bronze.rotation;
     shadow.position.set(10, 21);
@@ -78,6 +74,21 @@ export class Camp {
     this.nearFlame.position.set(wick * cos - sin, wick * sin + cos);
     this.plume = Array.from({ length: 12 }, () => this.spot(this.lamp, 0xe4decd, 30, 42, false));
     this.dust = Array.from({ length: 46 }, (_, i) => this.spot(this.air, 0xffedbd, 7 + i % 8, 7 + i % 8));
+  }
+
+  /** On wide desks the lamp can sit beside the parchment, freeing the
+   * full height for the field. Layout changes only when the viewport fits. */
+  fitMargins(width: number, height: number) {
+    const p = this.placement;
+    const margin = 44;
+    const sideSpace = (width * (this.map.height + 2 * margin) / height - this.map.width) / 2;
+    if (p.beside && sideSpace >= p.width) {
+      this.lamp.position.set(-p.width * .49, this.lampInset);
+      return { top: margin, bottom: margin };
+    }
+    const top = p.edge === "top";
+    this.lamp.position.set(this.map.width * p.x, top ? -p.offset_y : this.map.height + p.offset_y);
+    return top ? { top: this.lampInset, bottom: margin } : { top: margin, bottom: this.lampInset };
   }
 
   private spot(parent: Container, tint: number, width: number, height: number, add = true) {

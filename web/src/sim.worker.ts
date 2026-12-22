@@ -5,8 +5,8 @@ import type { BattleDef } from "./battles";
 import type { Event } from "./generated/Event";
 import type { Phase } from "./generated/Phase";
 import type { FromWorker, ToWorker } from "./protocol";
+import { FRAME_MS } from "./playback";
 
-const FRAME_MS = 50;
 const FOG_EVERY_MS = 400;
 const MAX_TICKS_PER_FRAME = 40;
 
@@ -48,6 +48,7 @@ function frame() {
   const leaders = new Float32Array(battle.leaders());
   const contacts = new Float32Array(battle.contacts());
   const couriers = new Float32Array(battle.couriers());
+  const engagements = battle.engagements();
   const generals = new Float32Array(battle.generals());
   let fog: Uint8Array | undefined;
   if (fogDirty || now - lastFog > FOG_EVERY_MS) {
@@ -55,16 +56,18 @@ function frame() {
     lastFog = now;
     fogDirty = false;
   }
-  const transfer: Transferable[] = [units.buffer, leaders.buffer, contacts.buffer, couriers.buffer, generals.buffer];
+  const transfer: Transferable[] = [units.buffer, leaders.buffer, contacts.buffer, couriers.buffer, engagements.buffer, generals.buffer];
   if (fog) transfer.push(fog.buffer);
   post(
     {
       type: "frame",
       tick: battle.tick(),
+      tickFraction: carry % 1,
       phase: JSON.parse(battle.phase()) as Phase,
       units,
       leaders,
       contacts,
+      engagements,
       couriers,
       generals,
       events,
@@ -113,7 +116,9 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
       }
       case "speed":
         ticksPerSecond = Math.max(0, msg.ticksPerSecond);
-        carry = 0;
+        // Keep progress through the current second when pausing or switching
+        // speed. Never bill the elapsed time at a newly selected higher rate.
+        last = performance.now();
         break;
     }
   } catch (err) {
