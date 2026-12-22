@@ -1,4 +1,5 @@
 // The DOM around the map: top bar, army and selection panels, battle log, end screen.
+import type { TableArt } from "./battles";
 import type { EndReason } from "./generated/EndReason";
 import type { Phase } from "./generated/Phase";
 import type { SideSummary } from "./protocol";
@@ -11,6 +12,7 @@ export interface SelectionDetail {
   commander?: string;
   name: string;
   type: string;
+  typeKey: string;
   men: number;
   start: number;
   morale: number;
@@ -54,11 +56,12 @@ export interface HudState {
   summary: SideSummary[];
   viewer: number;
   selection: SelectionDetail[];
+  portraits?: TableArt["portraits"];
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-function esc(s: string): string {
+export function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
@@ -98,11 +101,15 @@ export class Hud {
   }
 
   setSpeed(k: number, paused: boolean) {
-    document.querySelectorAll<HTMLButtonElement>("#speed button[data-speed]").forEach((b) =>
-      b.classList.toggle("active", !paused && Number(b.dataset.speed) === k),
-    );
-    $("pause").classList.toggle("active", paused);
-    $("pause").textContent = paused ? "Paused" : "Pause";
+    document.querySelectorAll<HTMLButtonElement>("#speed button[data-speed]").forEach((b) => {
+      const active = Number(b.dataset.speed) === k;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", String(active));
+    });
+    const pause = $("pause");
+    pause.classList.toggle("active", paused);
+    pause.textContent = paused ? "Resume" : "Pause";
+    pause.title = `${pause.textContent} (Space)`;
   }
 
   cursor(text: string) {
@@ -148,14 +155,16 @@ export class Hud {
       $("selection").innerHTML =
         s.selection.length === 0
           ? `<p class="dim">Click a unit to select it. Shift-drag to select several. Click your general's flag to move him.</p>`
-          : s.selection.map((u) => this.unitCard(u)).join("");
+          : s.selection.map((u) => this.unitCard(u, s.portraits)).join("");
       const first = s.selection[0]?.name;
-      if (first && first !== this.firstUnit) $("selection").querySelector(".card")?.scrollIntoView({ block: "nearest" });
+      if (first && first !== this.firstUnit && !$("app").classList.contains("rts")) $("selection").querySelector(".card")?.scrollIntoView({ block: "nearest" });
       this.firstUnit = first;
     }
   }
 
-  private unitCard(u: SelectionDetail): string {
+  private unitCard(u: SelectionDetail, art?: TableArt["portraits"]): string {
+    const cell = art && (u.intel && !u.intel.sure ? art.unknown : art.troops[u.typeKey] ?? art.unknown);
+    const portrait = cell === undefined ? "" : `<i class="report-art" style="background-position:${cell % 4 * 100 / 3}% ${Math.floor(cell / 4) * 100 / 3}%"></i>`;
     const state = STATE_NAMES[u.state] ?? "";
     const strength = Math.round((u.men / u.start) * 100);
     const lines: string[] = [];
@@ -171,6 +180,7 @@ export class Hud {
             : `<p class="dim">${esc(u.weapon)}: ${Math.round(left)} of ${full} each</p>`,
         );
       }
+      if (art) lines.push(`<p class="dim">Fatigue ${Math.round(100 * u.fatigue)}% · Disorder ${Math.round(100 * u.disorder)}%</p>`);
       const worn = [
         u.disorder >= 0.15 ? `${u.disorder >= 0.5 ? "badly " : ""}disordered` : "",
         u.fatigue >= 0.25 ? (u.fatigue >= 0.6 ? "exhausted" : "tired") : "",
@@ -194,11 +204,12 @@ export class Hud {
       if (!i.sure) lines.push(`<p class="dim">Its type is a guess.</p>`);
     }
     return `<div class="card ${u.own ? "own" : "enemy"}">
-      <h3>${esc(u.name)}</h3>
+      ${portrait}<div class="report-summary"><h3>${esc(u.name)}</h3>
       ${u.commander ? `<p class="command-owner">Commanded by <b>${esc(u.commander)}</b></p>` : ""}
       <p class="dim">${esc(u.type)}${u.formation ? ` in ${esc(u.formation.toLowerCase())}` : ""}${u.armor > 0 ? ` · armour ${Math.round(u.armor * 100)}%` : ""} · ${esc(u.terrain)}, ${u.elevation.toFixed(0)} m</p>
       ${u.own ? `<div class="row"><span>Men</span><div class="meter"><span style="width:${strength}%"></span></div><b>${u.men}</b></div>` : ""}
-      ${lines.join("")}
+      </div>
+      <div class="report-body">${lines.join("")}</div>
     </div>`;
   }
 

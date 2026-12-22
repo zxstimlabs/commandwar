@@ -54,7 +54,7 @@ const GROUND: Record<string, Rgb> = {
 const HIGH: Rgb = [214, 196, 150];
 
 /** Deterministic per-pixel noise for stippling. */
-function hash(x: number, y: number): number {
+export function hash(x: number, y: number): number {
   let h = (x * 374761393 + y * 668265263) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
@@ -146,7 +146,10 @@ function drawTowns(ctx: CanvasRenderingContext2D, map: MapInfo) {
 }
 
 /** Marching squares over a fine sample of the heightmap. */
-function drawContours(ctx: CanvasRenderingContext2D, heights: Heights, map: MapInfo, lo: number, hi: number) {
+export function drawContours(
+  ctx: CanvasRenderingContext2D, heights: Heights, map: MapInfo, lo: number, hi: number,
+  { interval = 5, offset = 0, indexInterval = 25 } = {},
+) {
   const step = 12.5;
   const cols = Math.ceil(map.width / step);
   const rows = Math.ceil(map.height / step);
@@ -155,9 +158,8 @@ function drawContours(ctx: CanvasRenderingContext2D, heights: Heights, map: MapI
     for (let i = 0; i <= cols; i++) grid[j * (cols + 1) + i] = heights.at(i * step, j * step);
   }
   const at = (i: number, j: number) => grid[j * (cols + 1) + i];
-  const interval = 5;
-  for (let level = Math.ceil(lo / interval) * interval; level <= hi; level += interval) {
-    const major = level % 25 === 0;
+  for (let level = Math.ceil((lo - offset) / interval) * interval + offset; level <= hi; level += interval) {
+    const major = level % indexInterval === 0;
     ctx.strokeStyle = major ? "rgba(120, 88, 50, 0.55)" : "rgba(120, 88, 50, 0.28)";
     ctx.lineWidth = major ? 1.4 : 0.8;
     ctx.beginPath();

@@ -93,7 +93,11 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
           contactFields: Battle.contactFields(),
           courierFields: Battle.courierFields(),
         });
+        break;
+      }
+      case "start": {
         last = performance.now();
+        frame();
         setInterval(frame, FRAME_MS);
         break;
       }

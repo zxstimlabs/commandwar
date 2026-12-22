@@ -3,10 +3,13 @@
 // elsewhere. It is shown only your side's picture: enemies are contacts, judged
 // from a distance and aging once out of sight.
 import { Application, Container, Graphics, Sprite, Text, Texture } from "pixi.js";
-import { Clashes, piece } from "./pieces";
+import { Clashes, WarPiece } from "./pieces";
 import type { CommandMap } from "../commanders";
-import type { Table } from "./table";
+import { Camp } from "./camp";
+import { paperweights, type Table, TableSurface } from "./table";
+import { paintField } from "./field";
 import type { BattleInfo } from "../generated/BattleInfo";
+import type { Vec2 } from "../generated/Vec2";
 import { fieldIndex } from "../protocol";
 import { FOG_SCALE, FogCanvas, Heights, TERRAIN_MPP, paintTerrain } from "./terrain";
 
@@ -129,18 +132,20 @@ class UnitSprite {
   private readonly name: Text;
   private readonly bar = new Graphics();
   private key = "";
-  private token?: Sprite;
+  readonly token?: WarPiece;
 
   constructor(
     text: string,
     readonly tags: string[],
     readonly color: number,
     readonly own: boolean,
+    side: number,
+    typeKey: string,
     table?: Table,
   ) {
     this.body.addChild(this.outlines);
     if (table) {
-      this.token = piece(table.art, tags, color);
+      this.token = new WarPiece(table, typeKey, tags, color, side);
       this.body.addChild(this.token);
     }
     this.name = new Text({
@@ -157,27 +162,34 @@ class UnitSprite {
   pick(x: number, y: number, slop: number) {
     const b = this.body;
     if (!this.token || !b.visible) return Infinity;
-    return hit(x, y, b.x, b.y, Math.sin(b.rotation), -Math.cos(b.rotation),
-      this.token.width * 0.375 * b.scale.x + slop, this.token.height * 0.2375 * b.scale.y + slop);
+    const scale = b.scale.x;
+    const d = this.token.pick((x - b.x) / scale, (y - b.y) / scale, slop / scale);
+    return d === 0 ? -b.zIndex - 1 : d * scale * scale;
+  }
+
+  get rise() {
+    return (this.token?.rise ?? 0) * this.scale;
   }
 
   private anchor?: { x: number; y: number };
   private heading?: number;
   private scale = 1;
 
-  place(x: number, y: number, angle: number, scale: number, blend: number) {
+  place(x: number, y: number, angle: number, scale: number, blend: number, light?: Camp["light"]) {
     // Observations can arrive several ticks apart. Ease the last few metres
     // between reports, but don't draw a fictitious march across a blind spot.
     if (!this.anchor || Math.hypot(this.anchor.x - x, this.anchor.y - y) > 80) this.anchor = { x, y };
     this.anchor.x += (x - this.anchor.x) * blend;
     this.anchor.y += (y - this.anchor.y) * blend;
     this.body.position.set(this.anchor.x, this.anchor.y);
+    if (this.token) this.body.zIndex = Math.round(this.anchor.y);
     const delta = angle - (this.heading ?? angle);
     // Shortest rotation even when facing crosses the -π/π seam.
     this.heading = (this.heading ?? angle) + Math.atan2(Math.sin(delta), Math.cos(delta)) * blend;
-    this.body.rotation = this.heading;
+    this.body.rotation = this.token ? 0 : this.heading;
     this.scale += (scale - this.scale) * blend;
-    this.body.scale.set(this.scale, Math.sqrt(this.scale));
+    this.body.scale.set(this.scale);
+    this.token?.orient(this.heading, this.anchor, light);
   }
 
   draw(widthM: number, depthM: number, state: number, selected: boolean, melee: boolean, morale: number) {
@@ -189,18 +201,11 @@ class UnitSprite {
     const d = depthM;
     const routing = state === ROUTING;
     g.clear();
-    if (selected) {
-      g.rect(-w / 2 - 6, -d / 2 - 6, w + 12, d + 12).stroke({ width: this.token ? 7 : 1.5, color: 0xffffff, pixelLine: false, alpha: 0.95 });
-    }
     if (this.token) {
-      this.token.width = w * 320 / 240;
-      this.token.height = d * 160 / 76;
+      this.token.highlight(w, selected, melee ? 0xff962f : state === 1 ? 0xffda4d : state ? 0xc9160d : undefined);
       this.token.tint = routing ? 0x988577 : state === 2 ? 0xffafa0 : 0xffffff;
-      if (state || melee) {
-        g.roundRect(-w / 2 - 4, -d / 2 - 4, w + 8, d + 8, 6)
-          .stroke({ width: 6, color: melee ? 0xff962f : state === 1 ? 0xffda4d : 0xc9160d });
-      }
     } else {
+      if (selected) g.rect(-w / 2 - 6, -d / 2 - 6, w + 12, d + 12).stroke({ width: 1.5, color: 0xffffff, alpha: 0.95 });
       this.drawFlat(w, d, state, melee, routing);
     }
     this.bar.clear();
@@ -244,6 +249,9 @@ export class BattleView {
   ty = 0;
 
   private readonly clashes = new Clashes();
+  readonly camp?: Camp;
+  private readonly desk?: TableSurface;
+  private viewport?: { width: number; height: number; fit: number; tx: number; ty: number };
   private readonly zones = new Graphics();
   private readonly fogCanvas: FogCanvas;
   private readonly fogTexture: Texture;
@@ -289,16 +297,22 @@ export class BattleView {
     this.heights = new Heights(info.map);
     this.colors = info.sides.map((s) => hex(s.color));
 
-    const terrain = new Sprite(Texture.from(table?.paper ?? paintTerrain(info.map, this.heights)));
+    const ground = table ? paintField(table, info.map, this.heights) : paintTerrain(info.map, this.heights);
+    const texture = Texture.from(ground);
     if (table) {
-      terrain.width = info.map.width;
-      terrain.height = info.map.height;
+      this.desk = this.world.addChild(new TableSurface(table, info.map));
+      if (table.art.camp) this.camp = new Camp(table, info.map, texture, this.desk);
       const shadow = new Graphics();
-      for (let d = 0; d < 32; d += 4) {
-        shadow.rect(-d, 13 - d, info.map.width + d * 2, info.map.height + d * 2).fill({ color: 0x100500, alpha: 0.16 });
+      for (let d = 0; d < 35; d += 3) {
+        shadow.roundRect(6 - d, 13 - d, info.map.width + d * 2, info.map.height + d * 2, d)
+          .fill({ color: 0x100500, alpha: .14 * (1 - d / 35) });
       }
+      shadow.rect(0, 5, info.map.width, info.map.height).fill({ color: 0x281205, alpha: .6 });
       this.world.addChild(shadow);
-    } else terrain.scale.set(TERRAIN_MPP);
+    }
+    const terrain = this.camp?.paper.sheet ?? new Sprite(texture);
+    if (!table) terrain.scale.set(TERRAIN_MPP);
+    else if (!this.camp) terrain.setSize(info.map.width, info.map.height);
 
     this.fogCanvas = new FogCanvas(info.map);
     this.fogCanvas.update(null);
@@ -306,14 +320,21 @@ export class BattleView {
     this.fogSprite = new Sprite(this.fogTexture);
     this.fogSprite.scale.set(info.map.cell / FOG_SCALE);
 
+    this.unitLayer.sortableChildren = !!table;
     this.sprites = info.units.map((u) => {
-      const s = new UnitSprite(u.name, u.tags, this.colors[u.side], true, table);
+      const s = new UnitSprite(u.name, u.tags, this.colors[u.side], true, u.side, u.type_key, table);
       this.unitLayer.addChild(s.body);
       this.labelLayer.addChild(s.label);
       return s;
     });
 
-    this.world.addChild(terrain, this.zones, this.fogSprite, this.doubt, this.orders, this.fire, this.unitLayer, this.clashes.effects, this.markers, this.labelLayer);
+    this.world.addChild(terrain, this.zones, this.fogSprite);
+    if (this.camp) this.world.addChild(this.camp.paper.fittings);
+    else if (table) this.world.addChild(...paperweights(info.map.width, info.map.height));
+    this.world.addChild(this.doubt, this.orders, this.fire, this.unitLayer, this.clashes.effects);
+    if (this.camp) this.world.addChild(this.camp.air);
+    this.world.addChild(this.markers, this.labelLayer);
+    if (this.camp) this.world.addChild(this.camp.ruler);
     this.flagNumbers = info.leaders.map((_, i) => {
       const text = new Text({
         text: String(i + 1),
@@ -338,6 +359,7 @@ export class BattleView {
     const app = new Application();
     await app.init({
       resizeTo: el,
+      autoStart: false,
       background: "#23262b",
       backgroundAlpha: table ? 0 : 1,
       antialias: true,
@@ -346,18 +368,42 @@ export class BattleView {
     });
     el.appendChild(app.canvas);
     const view = new BattleView(app, info, viewer, unitFields, contactFields, courierFields, table);
-    app.renderer.on("resize", () => view.fit());
-    view.fit();
+    app.renderer.on("resize", () => view.resize());
+    view.resize();
     return view;
+  }
+
+  private resize() {
+    const { width, height } = this.app.screen;
+    if (!width || !height) return;
+    const previous = this.viewport;
+    // Refit an untouched table, but preserve the centre after a pan or zoom.
+    const moved = previous && (this.zoom !== previous.fit || this.tx !== previous.tx || this.ty !== previous.ty);
+    const centre = moved && this.toWorld(previous.width / 2, previous.height / 2);
+    const magnification = previous ? this.zoom / previous.fit : 1;
+    this.desk?.resize(width, height);
+    this.fit();
+    this.viewport = { width, height, fit: this.zoom, tx: this.tx, ty: this.ty };
+    if (this.desk && centre) {
+      this.zoom = Math.max(this.desk.minZoom, Math.min(this.zoom * magnification, 6));
+      this.tx = width / 2 - centre.x * this.zoom;
+      this.ty = height / 2 - centre.y * this.zoom;
+      this.limitPan();
+    }
   }
 
   fit() {
     const { width, height } = this.app.screen;
     const m = this.info.map;
-    const padding = this.table ? (width < 650 ? 0.9 : 0.79) : 0.95;
+    const padding = this.table && width >= 650 ? 0.9 : 0.95;
     this.zoom = Math.min(width / m.width, height / m.height) * padding;
+    // Keep the lamp and both paperweights within reach on wide displays.
+    if (this.camp) this.zoom = Math.min(this.zoom, height / (m.height + this.camp.topInset + this.camp.bottomInset));
     this.tx = (width - m.width * this.zoom) / 2;
-    this.ty = (height - m.height * this.zoom) / 2;
+    const room = height - m.height * this.zoom;
+    this.ty = this.camp
+      ? Math.max(this.camp.topInset * this.zoom, Math.min(room / 2, room - this.camp.bottomInset * this.zoom))
+      : room / 2;
   }
 
   toWorld(sx: number, sy: number) {
@@ -367,15 +413,32 @@ export class BattleView {
   zoomAt(sx: number, sy: number, factor: number) {
     const before = this.toWorld(sx, sy);
     const m = this.info.map;
-    const minZoom = Math.min(this.app.screen.width / m.width, this.app.screen.height / m.height) * 0.5;
+    const minZoom = this.desk?.minZoom ?? Math.min(this.app.screen.width / m.width, this.app.screen.height / m.height) * 0.5;
     this.zoom = Math.min(Math.max(this.zoom * factor, minZoom), 6);
     this.tx = sx - before.x * this.zoom;
     this.ty = sy - before.y * this.zoom;
+    this.limitPan();
   }
 
   pan(dx: number, dy: number) {
     this.tx += dx;
     this.ty += dy;
+    this.limitPan();
+  }
+
+  private limitPan() {
+    if (!this.desk) return;
+    const { width, height } = this.app.screen;
+    const map = this.info.map;
+    // At minimum zoom the whole tabletop just fills the viewport.
+    const excess = this.zoom / this.desk.minZoom - 1;
+    const bound = (pos: number, screen: number, field: number) => {
+      const centre = (screen - field * this.zoom) / 2;
+      const travel = Math.max(0, Math.min(screen * excess, field * this.zoom)) / 2;
+      return Math.max(centre - travel, Math.min(pos, centre + travel));
+    };
+    this.tx = bound(this.tx, width, map.width);
+    this.ty = bound(this.ty, height, map.height);
   }
 
   setFog(visible: Uint8Array | null) {
@@ -437,15 +500,27 @@ export class BattleView {
     return best;
   }
 
-  /** Pennants are screen sized, including their click targets. */
+  /** Pennants and their click targets scale together. */
   commanderAt(x: number, y: number) {
-    return this.flagNumbers.findIndex((t) => t.visible && Math.abs(x - t.x) <= 16 && Math.abs(y - t.y) <= 13);
+    const size = this.flagSize();
+    return this.flagNumbers.findIndex((t) => t.visible && Math.abs(x - t.x) <= 16 * size && Math.abs(y - t.y) <= 13 * size);
+  }
+
+  private flagSize() {
+    return this.table ? Math.min(2, Math.max(.7, this.zoom * 2.7)) : 1;
+  }
+
+  generalAt(dx: number, dy: number) {
+    const radius = 7 * this.flagSize() / this.zoom;
+    return Math.hypot(dx, dy) < Math.max(14 / this.zoom, radius * 1.4)
+      || (dx >= 0 && dx < radius * 1.8 && dy < -radius * 2 && dy > -radius * 3.2);
   }
 
   private drawCommanders(commands: CommandMap) {
     const { reports, selected, objective, watch, radius } = commands;
     const g = this.flags.clear();
     const color = this.colors[this.viewer];
+    const size = this.flagSize();
     this.flagNumbers.forEach((text, i) => {
       const r = reports[i];
       text.visible = Number.isFinite(r?.x) && Number.isFinite(r?.y);
@@ -455,11 +530,14 @@ export class BattleView {
       const active = selected === i;
       const alpha = r.by < 0 ? 1 : Math.max(0.5, 1 - r.age / 600);
       const border = active ? 0xffdc82 : 0xfff9e6;
-      g.circle(x, y, 4).fill(0x201810).stroke({ width: 1.5, color: border });
-      g.moveTo(x, y).lineTo(x, y - 35).stroke({ width: 3, color: 0x291b13 });
-      g.poly([x, y-34, x+32, y-34, x+27, y-24, x+32, y-14, x, y-14])
-        .fill({ color, alpha }).stroke({ width: active ? 3 : 1.5, color: border, alpha });
-      text.position.set(x + 13, y - 24);
+      g.circle(x, y, 4 * size).fill(0x201810).stroke({ width: 1.5 * size, color: border });
+      const top = y - 34 * size, bottom = y - 14 * size, mid = y - 24 * size;
+      const end = x + 32 * size;
+      g.moveTo(x, y).lineTo(x, top).stroke({ width: 3 * size, color: 0x291b13 });
+      g.poly([x, top, end, top, end - 5 * size, mid, end, bottom, x, bottom])
+        .fill({ color, alpha }).stroke({ width: (active ? 3 : 1.5) * size, color: border, alpha });
+      text.position.set(x + 13 * size, mid);
+      text.scale.set(size);
       text.alpha = alpha;
       if (!active) return;
       g.circle(x, y, 9).stroke({ width: 2, color: border });
@@ -479,7 +557,24 @@ export class BattleView {
     });
   }
 
+  private placeLabel(sp: UnitSprite, p: Vec2, depth: number) {
+    if (!sp.label.visible) return;
+    const px = 1 / this.zoom;
+    const bottom = sp.token ? (sp.token.radius * .29 + 32) * sp.body.scale.x : depth / 2;
+    let y = p.y + bottom + 5 * px;
+    if (sp.rise) {
+      const size = this.flagSize();
+      const sx = p.x * this.zoom + this.tx, sy = y * this.zoom + this.ty;
+      if (this.flagNumbers.some(f => f.visible && Math.abs(f.x - sx) < 40 + 20 * size &&
+          Math.abs(f.y - sy - 9) < 10 + 14 * size)) y = p.y - sp.rise - 23 * px;
+    }
+    sp.label.position.set(p.x, y);
+    sp.label.scale.set(px);
+  }
+
   draw(s: DrawState) {
+    if (!s.deploying) this.desk?.showBattle();
+    this.camp?.draw(this.zoom, s.paused || s.ended);
     this.drawCommanders(s.commands);
     this.world.position.set(this.tx, this.ty);
     this.world.scale.set(this.zoom);
@@ -487,7 +582,7 @@ export class BattleView {
     const blend = this.table ? this.clashes.frame(!s.paused && !s.deploying && !s.ended) : 1;
     // The simulation measures melee centre to centre. Give the pieces room
     // to pivot and recoil in a crowd while preserving their map positions.
-    const scale = this.table && !s.deploying ? 0.64 : 1;
+    const scale = this.table && !s.deploying ? 0.72 : 1;
     const { prev, curr, alpha } = s;
     const lerp = (i: number, f: UnitField) => prev.get(i, f) + (curr.get(i, f) - prev.get(i, f)) * alpha;
     const pos = (i: number) => {
@@ -542,13 +637,13 @@ export class BattleView {
         curr.get(i, "morale"),
       );
       const lift = this.table && s.dragging.has(i) ? 1.12 : this.table && s.hover === i ? 1.05 : 1;
-      sp.place(p.x, p.y, Math.atan2(fy, fx) + Math.PI / 2, scale * lift, blend);
+      sp.place(p.x, p.y, Math.atan2(fy, fx) + Math.PI / 2, scale * lift, blend, this.camp?.light);
+      if (this.table && s.dragging.has(i)) sp.body.zIndex += this.info.map.height;
       // As last reported: the older the news, the fainter the block.
       const stale = curr.get(i, "by") >= 0 ? Math.max(0.45, 1 - curr.get(i, "age") / 600) : 1;
       if (state === ROUTING) sp.body.alpha = stale * (0.55 + 0.45 * Math.abs(Math.sin(this.clashes.pulse(this.table !== undefined))));
       else sp.body.alpha = stale;
-      sp.label.position.set(p.x, p.y + this.unitDepth(i, form) / 2 + 5 * px);
-      sp.label.scale.set(px);
+      this.placeLabel(sp, p, this.unitDepth(i, form));
     }
 
     // Enemy contacts: where they were judged to be. Out of sight they fade, and a
@@ -575,7 +670,8 @@ export class BattleView {
         cs?.sprite.body.destroy({ children: true });
         cs?.sprite.label.destroy();
         const t = this.info.types[type];
-        const sprite = new UnitSprite(guessedType(this.info, type, c.get(id, "conf")), t?.tags ?? [], this.colors[c.get(id, "side")], false, this.table);
+        const side = c.get(id, "side");
+        const sprite = new UnitSprite(guessedType(this.info, type, c.get(id, "conf")), t?.tags ?? [], this.colors[side], false, side, sure ? t?.key ?? "" : "", this.table);
         this.unitLayer.addChild(sprite.body);
         this.labelLayer.addChild(sprite.label);
         cs = { sprite, type, conf: sure };
@@ -588,13 +684,12 @@ export class BattleView {
       const inSight = c.get(id, "sight") > 0;
       const lost = c.get(id, "lost") > 0;
       sp.draw(w, d, state, s.inspectContact === id, false, -1);
-      sp.place(p.x, p.y, Math.atan2(c.get(id, "fy"), c.get(id, "fx")) + Math.PI / 2, scale, blend);
+      sp.place(p.x, p.y, Math.atan2(c.get(id, "fy"), c.get(id, "fx")) + Math.PI / 2, scale, blend, this.camp?.light);
       const age = c.get(id, "age");
       sp.body.alpha = inSight ? (state === ROUTING ? 0.55 + 0.45 * Math.abs(Math.sin(this.clashes.pulse(this.table !== undefined))) : 1) : lost ? 0.2 : Math.max(0.3, 0.7 - age / 1200);
       sp.label.visible = (!this.table && this.zoom > 0.15) || s.hoverContact === id || s.inspectContact === id;
       sp.label.alpha = inSight ? 1 : 0.6;
-      sp.label.position.set(p.x, p.y + d / 2 + 4 * px);
-      sp.label.scale.set(px);
+      this.placeLabel(sp, p, d);
       const err = c.get(id, "err");
       if (!inSight && err > w / 2) {
         doubt.circle(p.x, p.y, err).stroke({ width: 1 * px, color: this.colors[c.get(id, "side")], alpha: lost ? 0.15 : 0.35 });
@@ -606,7 +701,7 @@ export class BattleView {
     if (this.table && !s.deploying) {
       for (let i = 0; i < n; i++) {
         const body = this.sprites[i].body;
-        let other: Container | undefined;
+        let other: UnitSprite | undefined;
         let distance = 105;
         if (body.visible && curr.get(i, "melee") >= 0 && curr.get(i, "by") < 0) {
           for (const [id, contact] of this.contactSprites) {
@@ -614,12 +709,12 @@ export class BattleView {
             const target = contact.sprite.body;
             const d = Math.hypot(target.x - body.x, target.y - body.y);
             if (d < distance) {
-              other = target;
+              other = contact.sprite;
               distance = d;
             }
           }
         }
-        this.clashes.strike(i, body, other);
+        this.clashes.strike(i, this.sprites[i], other);
       }
     }
 
@@ -690,7 +785,7 @@ export class BattleView {
       const gx = s.generals[k * 3];
       const gy = s.generals[k * 3 + 1];
       const c = this.colors[k];
-      const r = 7 * px;
+      const r = 7 * px * this.flagSize();
       if (k === this.viewer && s.generalSelected) mk.circle(gx, gy, r * 2).stroke({ width: 2 * px, color: 0xffffff });
       mk.circle(gx, gy, r).fill(c).stroke({ width: 2 * px, color: 0xffffff });
       mk.moveTo(gx, gy - r).lineTo(gx, gy - r * 3.2).stroke({ width: 1.5 * px, color: 0x15171b });

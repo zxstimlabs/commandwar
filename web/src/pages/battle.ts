@@ -4,6 +4,8 @@ import "../theme.css";
 import "../style.css";
 import "../table.css";
 import "../commanders.css";
+import "../council.css";
+import { UPDATE_PRIORITY } from "pixi.js";
 import { prepareTable } from "../view/table";
 import { PACKS } from "../battles";
 import { Controller } from "../controller";
@@ -19,25 +21,39 @@ const spectate = params.has("spectate");
 
 const worker = new Worker(new URL("../sim.worker.ts", import.meta.url), { type: "module" });
 let controller: Controller | null = null;
+const loading = document.getElementById("loading")!;
+function startupError(reason: unknown) {
+  worker.terminate();
+  loading.textContent = `Could not start the battle: ${reason}`;
+}
+worker.onerror = (event) => {
+  if (loading.isConnected) startupError(event.message);
+};
 
 worker.onmessage = async (e: MessageEvent<FromWorker>) => {
   const msg = e.data;
-  if (msg.type === "ready") {
+  if (msg.type === "error" && loading.isConnected) return startupError(msg.message);
+  if (msg.type !== "ready") {
+    controller?.onMessage(msg);
+    return;
+  }
+  try {
     const { info } = msg;
     document.title = `${info.name} · CommandWar`;
     const hud = new Hud(info.name, info.era, info.description, info.army_breaks_below);
     const table = await prepareTable(msg.def, viewer);
     const view = await BattleView.create(document.getElementById("map")!, info, viewer, msg.unitFields, msg.contactFields, msg.courierFields, table);
     controller = new Controller(view, worker, info, viewer, hud, msg.leaderFields, spectate);
-    document.getElementById("loading")?.remove();
     hud.log(0, `${info.name}. Seed ${seed}.`, "quiet");
-    return;
+    // Run after Pixi's render callback on the first tick with real unit data.
+    view.app.ticker.addOnce(() => {
+      document.getElementById("app")!.removeAttribute("aria-busy");
+      loading.remove();
+    }, undefined, UPDATE_PRIORITY.UTILITY);
+    worker.postMessage({ type: "start" } satisfies ToWorker);
+  } catch (error) {
+    startupError(error);
   }
-  if (msg.type === "error" && !controller) {
-    document.getElementById("loading")!.textContent = `Could not start the battle: ${msg.message}`;
-    return;
-  }
-  controller?.onMessage(msg);
 };
 
 const sides = 2;

@@ -19,6 +19,8 @@ export interface SideSummary {
 export type ToWorker =
   /** `packs`: the bundled War Packs (see battles.ts). An unknown `scenario` loads the first battle. */
   | { type: "init"; packs: string; scenario: string; seed: number; viewer: number; ai: number[] }
+  /** Start publishing frames once the renderer can consume them. */
+  | { type: "start" }
   | { type: "command"; command: Command }
   /** Battle seconds per real second; 0 pauses. */
   | { type: "speed"; ticksPerSecond: number };

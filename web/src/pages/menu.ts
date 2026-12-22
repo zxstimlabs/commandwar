@@ -135,7 +135,7 @@ const HOW = `<h2>How to play</h2>
     <dt>General</dt><dd>Click the general's flag (or G), then right-click</dd>
     <dt>Deployment</dt><dd>Drag units · Q and E to turn · Enter to begin</dd>
     <dt>Camera</dt><dd>Drag the map · WASD or arrow keys · wheel to zoom · F to fit</dd>
-    <dt>Time</dt><dd>Space to pause · 1 to 4 for speed</dd>
+    <dt>Time</dt><dd>Space to pause or resume · 1 Slow · 2 Normal · 3 Fast · 4 Very fast</dd>
   </dl>`;
 
 const ABOUT = `<h2>About</h2>

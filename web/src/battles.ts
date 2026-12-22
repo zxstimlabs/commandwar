@@ -15,9 +15,42 @@ export const PACKS: string = JSON.stringify(
 
 /** Table textures, presentation and engraved symbols supplied by a pack. */
 export interface TableArt {
+  assets_from?: string;
+  vegetation?: Record<string, "trees" | "brush">;
+  compact?: { label: string; width: number; keep_tags: string[] };
+  signal_icons?: Record<string, string>;
   planning: string;
   battle: string;
   map: string;
+  materials?: ("ivory" | "walnut")[];
+  hands?: { general: string; advisor: string };
+  miniatures?: {
+    file: string;
+    mirror_sides?: number[];
+    troops: Record<string, { rect: [number, number, number, number]; height: number }>;
+  };
+  portraits?: {
+    file: string;
+    generals: number[];
+    unknown: number;
+    troops: Record<string, number>;
+    names: Record<string, string>;
+    leaders: number[][];
+  };
+  camp?: {
+    lamp: string;
+    lamp_placement?: {
+      edge?: "top" | "bottom";
+      x: number;
+      offset_y: number;
+      width: number;
+      wick_right: boolean;
+      angle?: number;
+    };
+    compass: { x: number; y: number };
+    battle_wick: { x: number; y: number };
+  };
+  spot_heights?: { x: number; y: number }[];
   commanders: string[];
   briefings: string[];
   layouts: string[];

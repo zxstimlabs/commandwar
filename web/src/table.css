@@ -10,8 +10,8 @@
   background: #100b08;
 }
 #app.table {
-  grid-template-columns: minmax(0, 1fr) clamp(290px, 23vw, 365px);
-  grid-template-rows: 64px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 22vw, 350px);
+  grid-template-rows: 60px minmax(0, 1fr);
   height: 100dvh;
 }
 .table #topbar { background: #090909; padding: 0 22px; }
@@ -32,28 +32,46 @@
 .table button { border-radius: 2px; }
 .table button:hover { border-color: white; }
 .table #begin:hover { background: #ddd; }
+#map-tools { display: none; }
+.table #map-tools { display: flex; align-items: center; gap: 3px; }
+#map-tools button { display: grid; place-items: center; padding: 0; height: 32px; width: 34px; background: transparent; }
+#map-tools :is(#zoom-in,#zoom-out) { font-size: 18px; }
+#map-tools #fit-map { width: 44px; }
+#map-tools #toggle-side { margin-left: 6px; }
+#toggle-side[aria-expanded="false"] { color: #aaa; }
+#app.table.wide { grid-template-columns: minmax(0, 1fr); }
+.table.wide #topbar { grid-column: 1; }
+.table.wide #side { display: none; }
+.table:not([data-phase="Deployment"]) #toggle-hands { display: none; }
+#toggle-hands { font-size: 12px; white-space: nowrap; }
+#toggle-hands[aria-pressed="false"] { background: transparent; color: var(--dim); }
+.camp-hand {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 200px;
+  height: 400px;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(6px 10px 7px #240c0080);
+}
+.camp-hand img { position: absolute; inset: 0; width: 100%; height: 100%; }
+.table[data-phase="Deployment"] #stage.gripping canvas { cursor: none !important; }
 .table[data-phase="Deployment"] :is(#clock,#speed),
 .table:not([data-phase="Deployment"]) :is(#planning,#briefing,#briefing + p),
 .table #deploy-banner { display: none; }
-.table #stage { background: var(--planning) center / 100% 100% no-repeat; }
-.table #stage::before, .table #stage::after {
+.table #stage::after {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
+  box-shadow: inset 0 0 55px #10040088;
 }
-.table #stage::before {
-  background: var(--battle) center / 100% 100% no-repeat;
-  opacity: 0;
-  transition: opacity .9s ease;
-}
-.table[data-phase]:not([data-phase="Deployment"]) #stage::before { opacity: 1; }
-.table #stage::after { box-shadow: inset 0 0 55px #10040088; }
 .table canvas { touch-action: none; }
-.table #cursor { background: #090909cf; color: white; }
+.table #cursor { left: 12px; right: auto; background: #090909cf; color: white; }
 .table #cursor:empty { display: none; }
 .table #side { scrollbar-width: thin; scrollbar-color: #555 #111; }
-.table #side section { padding: 16px 20px; }
+.table #side section { padding: 14px 17px; }
 .table #side h2 { margin: 0 0 10px; font: 24px var(--serif); }
 .table #side h3 { font: 500 12px var(--sans); letter-spacing: .12em; text-transform: uppercase; }
 .table #side p { line-height: 1.55; }
@@ -71,17 +89,33 @@
 }
 .table #log ol { flex-direction: column; }
 .table #log li { background: #181818; border-radius: 0; }
+@media (max-width: 1100px) {
+  .table #topbar { gap: 8px; padding: 0 12px; }
+  .table[data-phase="Battle"] #phase { display: none; }
+}
 @media (max-width: 900px), (max-aspect-ratio: 1/1) {
   #app.table {
     grid-template-columns: 100%;
-    grid-template-rows: auto minmax(0, 55dvh) minmax(0, 1fr);
+    grid-template-rows: auto min(66vw, 55dvh) minmax(0, 1fr);
   }
+  #app.table.wide { grid-template-rows: auto minmax(0, 1fr); }
   .table #topbar { grid-column: 1; flex-wrap: wrap; gap: 8px; padding: 8px; }
   .table .titles #title { font-size: 16px; }
   .table #phase { display: none; }
   .table #begin { padding: 9px; font-size: 11px; }
   .table #end .panel { min-width: 0; max-width: 100vw; overflow: auto; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .table #stage::before { transition: none; }
+@media (max-width: 610px) {
+  .table #speed { flex: 1 0 100%; }
+  .table #speed button { flex: auto; min-height: 34px; padding-inline: 3px; }
+  .table #clock { font-size: 11px; }
+  .table[data-phase="Battle"] #era { display: none; }
+  .table:not(.wide) #map-tools button:not(#toggle-side) { display: none; }
+  .table.wide #map-tools { order: 2; margin-left: auto; }
+  .table.wide #map-tools button { background: #181818; }
+  .table #map-tools #toggle-side { margin: 0; }
+  .table .brand { width: 30px; }
+  .table #begin { padding: 8px 5px; letter-spacing: .04em; }
 }
+
+#app:not(.camp) .camp-help { display: none; }

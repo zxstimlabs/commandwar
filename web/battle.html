@@ -19,9 +19,23 @@
     <meta name="twitter:image" content="https://commandwar.com/command-war.png" />
     <meta name="twitter:image:alt" content="Command War logo beside a mounted general on a Napoleonic battle map." />
     <link rel="icon" href="/src/menu/logo.svg" type="image/svg+xml" />
+    <style>
+      /* Keep layout measurable for Pixi before the page module and CSS arrive. */
+      html, body { margin: 0; background: #090909; }
+      #app[aria-busy="true"] { visibility: hidden; }
+      #loading {
+        position: fixed; inset: 0; display: grid; place-content: center; justify-items: center;
+        gap: 16px; padding: 24px; text-align: center; background: #090909; color: #ddd;
+        font: 500 11px/1.6 system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase;
+      }
+    </style>
   </head>
   <body>
-    <div id="app">
+    <div id="loading" role="status">
+      <img src="/src/menu/logo.svg" width="64" height="60" alt="" />
+      Preparing the field
+    </div>
+    <div id="app" aria-busy="true">
       <header id="topbar">
         <a class="brand" href="./" title="Main menu">CommandWar</a>
         <div class="titles">
@@ -32,12 +46,23 @@
         <div id="clock"></div>
         <button id="begin" class="primary" title="Enter">Begin battle</button>
         <div class="spacer"></div>
+        <button id="toggle-hands" hidden aria-pressed="true" title="Show hands during preparation">Hands on</button>
+        <div id="map-tools" role="group" aria-label="Map controls">
+          <button id="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+          <button id="fit-map" title="Fit map (F)">Fit</button>
+          <button id="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+          <button id="toggle-side" title="Toggle command panel" aria-label="Command panel" aria-controls="side" aria-expanded="true">
+            <svg viewBox="0 0 20 16" width="18" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <rect x="1" y="1" width="18" height="14" rx="1"/><path d="M12 1v14"/>
+            </svg>
+          </button>
+        </div>
         <div id="speed" role="group" aria-label="Battle speed">
           <button id="pause" title="Pause (Space)">Pause</button>
-          <button data-speed="0" title="Speed 1 (5 battle seconds per second)">1</button>
-          <button data-speed="1" title="Speed 2 (10 battle seconds per second)">2</button>
-          <button data-speed="2" title="Speed 3 (20 battle seconds per second)">3</button>
-          <button data-speed="3" title="Speed 4 (40 battle seconds per second)">4</button>
+          <button data-speed="0" title="Slow (1) · 5 battle seconds per second">Slow</button>
+          <button data-speed="1" title="Normal (2) · 10 battle seconds per second">Normal</button>
+          <button data-speed="2" title="Fast (3) · 20 battle seconds per second">Fast</button>
+          <button data-speed="3" title="Very fast (4) · 40 battle seconds per second">Very fast</button>
         </div>
       </header>
 
@@ -50,7 +75,6 @@
         </div>
         <section id="log"><ol id="log-list"></ol></section>
         <div id="cursor"></div>
-        <div id="loading">Unrolling the map…</div>
       </main>
 
       <aside id="side">
@@ -112,10 +136,38 @@
             <dt>Formation</dt><dd>R for the next formation the unit knows (line, column, square…). It stands still while it re-forms.</dd>
             <dt>General</dt><dd>Click his flag (or G), then right-click. A general close behind the line means faster messengers and steadier troops.</dd>
             <dt>Camera</dt><dd>Drag the map · scroll or pinch to zoom · WASD · F to fit</dd>
-            <dt>Time</dt><dd>Space to pause · 1–4 for speed</dd>
+            <dt class="rts-help">Cards</dt><dd class="rts-help">Select a troop type. Click again to cycle blocks, Shift-click to combine groups, or click the large portrait for a full report.</dd>
+            <dt class="camp-help">Table</dt><dd class="camp-help">Click the lamp or a bronze weight. Click the compass, then two points to measure. Esc or right-click to finish.</dd>
+            <dt>Time</dt><dd>Space to pause or resume · 1 Slow · 2 Normal · 3 Fast · 4 Very fast</dd>
           </dl>
         </section>
       </aside>
+      <template id="council">
+        <nav id="council-nav" aria-label="Battle panels">
+          <button data-pane="troops">Army</button>
+          <button data-pane="commands">Commanders</button>
+          <button data-pane="brief">Briefing</button>
+          <button data-pane="log">Dispatches</button>
+          <button data-pane="help">Controls</button>
+          <span id="dispatch"></span>
+        </nav>
+        <div id="troops">
+          <button id="portrait" title="View full report">
+            <span class="painting"><i></i><em></em></span>
+            <span id="readout"></span>
+          </button>
+          <div id="banners" role="group" aria-label="Select troops"></div>
+          <div id="actions">
+            <button id="muster" title="Select all remaining units">Select all</button>
+            <button id="general" title="Select the general (G)">General</button>
+            <button id="march" title="Choose a destination on the map">Move</button>
+            <button id="attack" title="Choose an enemy on the map">Attack</button>
+            <button id="hold" title="Hold position (H)">Hold</button>
+            <button id="clear-order" title="Clear selection (Esc)">Deselect</button>
+          </div>
+        </div>
+        <div id="brief"></div>
+      </template>
       <div id="end" hidden></div>
     </div>
     <script type="module" src="/src/pages/battle.ts"></script>

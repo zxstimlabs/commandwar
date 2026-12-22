@@ -1,6 +1,9 @@
 // Each block groups several bodies of troops. Elephant strength counts the
 // crews and escort, not the animals. All damage and shock use normal rules.
 (
+    terrain: {
+        "scrub": (name: "Low scrub", move_mult: 0.85, cover: 0.08, conceal: 0.08),
+    },
     formations: {
         "open": (name: "Open order", frontage: 1.25, depth: 0.85, density: 0.65, form_secs: 15),
         "deep": (name: "Deep ranks", frontage: 0.65, depth: 1.45, density: 1.3, speed: 0.8, form_secs: 25),
