@@ -4,6 +4,9 @@
 //!                                    [--threads T] [--packs DIR] [--verbose]
 //!   cargo run --release -p cw-cli -- --trace SEED [--every MIN]   one battle, narrated
 //!   cargo run --release -p cw-cli -- --list                       the battles in the packs
+//!   cargo run --release -p cw-cli -- --check                      check every pack (see `check`)
+
+mod check;
 
 use std::path::PathBuf;
 use std::thread;
@@ -17,6 +20,8 @@ struct Args {
     packs: PathBuf,
     scenario: String,
     list: bool,
+    /// Check the packs instead of fighting.
+    check: bool,
     battles: u32,
     seed: u64,
     threads: usize,
@@ -33,6 +38,7 @@ fn parse_args() -> Result<Args, String> {
         packs: root.join("packs"),
         scenario: "the_brook".into(),
         list: false,
+        check: false,
         battles: 50,
         seed: 1,
         threads: thread::available_parallelism().map_or(4, |n| n.get()),
@@ -47,6 +53,7 @@ fn parse_args() -> Result<Args, String> {
             "--packs" => a.packs = value()?.into(),
             "--scenario" => a.scenario = value()?,
             "--list" => a.list = true,
+            "--check" => a.check = true,
             "--battles" => a.battles = value()?.parse().map_err(|e| format!("--battles: {e}"))?,
             "--seed" => a.seed = value()?.parse().map_err(|e| format!("--seed: {e}"))?,
             "--threads" => a.threads = value()?.parse().map_err(|e| format!("--threads: {e}"))?,
@@ -55,7 +62,7 @@ fn parse_args() -> Result<Args, String> {
             "--every" => a.every = value()?.parse().map_err(|e| format!("--every: {e}"))?,
             "--help" | "-h" => {
                 println!(
-                    "AI-vs-AI battle runner\n\n  --scenario ID  the battle to fight (the_brook)\n  --battles N    battles to fight (50)\n  --seed S       first seed (1)\n  --threads T    worker threads\n  --packs DIR    the War Packs folder (packs/)\n  --list         list the battles in the packs\n  --verbose      log each battle\n  --trace SEED   narrate one battle\n  --every MIN    minutes between snapshots in a trace (10)"
+                    "AI-vs-AI battle runner\n\n  --scenario ID  the battle to fight (the_brook)\n  --battles N    battles to fight (50)\n  --seed S       first seed (1)\n  --threads T    worker threads\n  --packs DIR    the War Packs folder (packs/)\n  --list         list the battles in the packs\n  --check        check every pack: problems, unused definitions, art, one battle each\n  --verbose      log each battle\n  --trace SEED   narrate one battle\n  --every MIN    minutes between snapshots in a trace (10)"
                 );
                 std::process::exit(0);
             }
@@ -63,6 +70,27 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     Ok(a)
+}
+
+/// Prints what `check` finds in the packs under `root`; the exit code is 1 if
+/// anything is wrong, 0 if there are only warnings or nothing at all.
+fn run_check(root: &std::path::Path) -> i32 {
+    let files = match cw_pack::read_dir(root) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
+        }
+    };
+    let findings = check::check(&files, &check::art_files(root), true);
+    for f in &findings {
+        println!("{f}");
+    }
+    let errors = findings.iter().filter(|f| f.level == check::Level::Error).count();
+    let warnings = findings.len() - errors;
+    let packs = files.keys().filter(|p| p.ends_with("/pack.ron")).count();
+    println!("{packs} packs checked: {errors} errors, {warnings} warnings");
+    i32::from(errors > 0)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -123,6 +151,9 @@ fn main() {
             std::process::exit(2);
         }
     };
+    if args.check {
+        std::process::exit(run_check(&args.packs));
+    }
     let library = cw_pack::read_dir(&args.packs).and_then(|files| Library::new(&files)).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(1);

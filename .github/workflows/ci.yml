@@ -83,6 +83,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --workspace --release
+      - name: War Packs
+        run: cargo run --release -p cw-cli -- --check
       - name: TypeScript types match the Rust definitions
         run: |
           cargo test -q -p warsim --features ts --lib export_typescript

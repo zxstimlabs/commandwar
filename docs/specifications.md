@@ -549,9 +549,13 @@ them.
 
 ### 10.5 Checking a pack
 
-- Each engine validates the sections it owns and reports errors with the pack,
-  file and key.
-- The command-line tool checks a pack and runs AI-against-AI battles for balance.
+- Each engine validates the sections it owns and reports every problem at
+  once, each with its section and key. The pack loader does the same for
+  manifests and files.
+- The command-line tool (`cw-cli --check`) checks every pack: it names the file
+  each problem is in, warns about definitions no scenario uses, checks that the
+  art a pack names is there, and fights one battle in each scenario. CI runs
+  it. It also runs AI-against-AI battles for balance.
 
 ### 10.6 Licence
 

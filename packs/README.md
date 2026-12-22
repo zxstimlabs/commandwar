@@ -168,6 +168,7 @@ changes:
 ## Checking a pack
 
 ```sh
+cargo run --release -p cw-cli -- --check                    # check every pack: problems, art, one battle each
 cargo run --release -p cw-cli -- --list                     # the battles the packs hold
 cargo run --release -p cw-cli -- --scenario the_brook       # fight it 50 times, AI against AI
 cargo run --release -p cw-cli -- --scenario the_brook --trace 7

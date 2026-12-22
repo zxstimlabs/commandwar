@@ -41,17 +41,25 @@ for testers, and `beta` to `main` once it has been tested.
 
 ## Checks your pull request must pass
 
-CI runs these on every pull request. Run them before you push:
+CI runs these on every pull request. Run them all before you push:
+
+```sh
+scripts/check.sh            # or --no-web to skip the web build
+```
+
+It runs, in order:
 
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --release
+cargo run --release -p cw-cli -- --check      # every War Pack
+cargo test -q -p warsim --features ts --lib export_typescript
 cd web && bun run build
 ```
 
-If you change a type the browser uses, regenerate the TypeScript definitions
-with `bun run types` (in `web/`) and commit the result.
+If you change a type the browser uses, the types step regenerates the
+TypeScript definitions in `web/src/generated`: commit the result.
 
 ## Rules for the simulation
 
@@ -81,7 +89,10 @@ Eras, battles and everything else the game is made of live in War Packs, under
 `packs/`. A pack can build on others: The Brook builds on the Roman Republic.
 [packs/README.md](packs/README.md) explains the format. A new battle needs no
 code: once its pack is in `packs/`, the menu and the CLI list it.
-Check yours with `cargo run --release -p cw-cli -- --list`.
+Check yours with `cargo run --release -p cw-cli -- --check`. It lists every
+problem at once, each with its file, warns about anything no scenario uses,
+checks that the art your pack names is there, and fights one battle in each
+scenario to see that it plays.
 
 Historical accuracy matters, but the game comes first. Say in your pull request
 where the numbers come from and what you simplified.
