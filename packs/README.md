@@ -41,6 +41,7 @@ Each content file is a RON struct whose fields are **sections**:
 | `terrain` | WarSim | Ground by key: name, speed, cover, sight blocked, concealment, how much each ground cover slows it |
 | `formations` | WarSim | Formations by key: width, depth, speed, density, all-round, time to form, tags |
 | `modifiers` | WarComputer | Era rules as data: conditions, and what they multiply |
+| `reactions` | WarComputer, WarSim | Era rules as data that react to routs, charges, losses and the weather |
 | `links` | WarComputer | How orders travel: messengers, flags, wires, radio |
 | `signals` | WarSim | Calls every commander within reach hears at once: trumpets, flares, a radio net |
 | `weather` | WarSim, WarComputer | Kinds of weather by key, built from primitives: sight, what builds up on the ground, fatigue, recovery, interference, tags |
@@ -86,6 +87,25 @@ weather: (
 Changes come `after` so many minutes; `within` spreads one over a window and
 `chance` may cancel it, both decided by the seed. The full palettes are in
 `napoleonic/weather.ron` and `roman/weather.ron`.
+
+`reactions` change blocks, once, when something happens: a block starts to rout
+(`Routs`), charges home (`Charges`), is lost (`Lost`), or the weather turns
+(`WeatherTurns`). `subject`, `target` (a charge's) and `weather` (a key or tag)
+narrow what it reacts to. Each effect goes `to` the `Subject`, the `Target`, the
+subject's `Friends` or `Enemies`, or all `Blocks`, narrowed by `tags` and by
+`within` metres of the subject, and adds to `morale`, `disorder` or `fatigue`:
+
+```ron
+reactions: {
+    "the_guard_recoils": (on: Routs, subject: "guard", effects: [(to: Friends, within: 3000, morale: -0.25)]),
+    "blown_horses": (on: Charges, subject: "mounted", effects: [(to: Subject, fatigue: 0.3)]),
+    "soaked": (on: WeatherTurns, weather: "wet", effects: [(to: Blocks, fatigue: 0.1)]),
+}
+```
+
+Reactions fire after everything else in the second that set them off, and what
+they do sets off nothing more until the next second. Rules that data can't
+express will come as hooks: code a pack carries (see the spec, section 5.5).
 
 `links` are the ways orders travel. A messenger has a `speed` and a `base_delay`
 and can be taken on the road (`capture_risk`, near enemy blocks); an `instant`

@@ -9,6 +9,7 @@ use warcomputer::intel::blur;
 use warcomputer::modifiers::Attack;
 use warcomputer::movement::{climb_factor, gives_up_pursuit, rout_speed};
 use warcomputer::outcome::{army_holds, points_winner, shattered};
+use warcomputer::reactions::{Happening, On, Relation};
 use warcomputer::weather::build_up;
 use warcomputer::{
     Aspect, ChargeInput, Combatant, FireInput, MoraleState, RecoveryInput, ShockInput, casualty_shock, charge_shock,
@@ -114,8 +115,63 @@ impl World {
         self.update_cohesion(&intents);
         self.update_morale(&mut events);
         self.send_reports();
+        self.react(&events);
         self.check_end(&mut events);
         events
+    }
+
+    /// The era's reactions to this tick's events: in the order things happened,
+    /// each event's in key order. What they do sets off nothing more this tick.
+    fn react(&mut self, events: &[Event]) {
+        if self.era.reactions.is_empty() {
+            return;
+        }
+        let era = self.era.clone();
+        let none: &[String] = &[];
+        for event in events {
+            let (on, subject, target, weather) = match *event {
+                Event::MoraleChanged { unit, to: MoraleState::Routing, .. } => (On::Routs, Some(unit), None, None),
+                Event::Charge { unit, target, .. } => (On::Charges, Some(unit), Some(target), None),
+                Event::UnitLost { unit, .. } => (On::Lost, Some(unit), None, None),
+                Event::WeatherChanged { weather } => (On::WeatherTurns, None, None, Some(era.weather(weather))),
+                _ => continue,
+            };
+            let happening = Happening {
+                on,
+                subject: subject.map_or([none, none], |u| self.tags_of(u)),
+                target: target.map_or([none, none], |u| self.tags_of(u)),
+                weather: weather.map_or([none, none], |w| [std::slice::from_ref(&w.key), &w.tags[..]]),
+            };
+            let (from, side) = match subject {
+                Some(s) => (Some(self.unit(s).pos), Some(self.unit(s).side)),
+                None => (None, None),
+            };
+            let reactions: Vec<_> = era.reactions.iter().filter(|r| r.reacts_to(&happening)).collect();
+            for effect in reactions.iter().flat_map(|r| &r.effects) {
+                let reached: Vec<usize> = (0..self.units.len())
+                    .filter(|&i| {
+                        let b = &self.units[i];
+                        let relation = if Some(b.id) == subject {
+                            Relation::Subject
+                        } else if Some(b.id) == target {
+                            Relation::Target
+                        } else if Some(b.side) == side {
+                            Relation::Friend
+                        } else {
+                            Relation::Enemy
+                        };
+                        let distance = from.map_or(Fx::ZERO, |p| p.distance(b.pos));
+                        b.active() && effect.reaches(relation, self.tags_of(b.id), distance)
+                    })
+                    .collect();
+                for i in reached {
+                    let cap = self.morale_cap(self.units[i].id);
+                    let u = &mut self.units[i];
+                    let c = &mut u.cohesion;
+                    (u.morale, c.disorder, c.fatigue) = effect.apply(u.morale, c.disorder, c.fatigue, cap);
+                }
+            }
+        }
     }
 
     fn deliver_couriers(&mut self, events: &mut Vec<Event>) {

@@ -40,6 +40,7 @@ mod morale;
 pub mod movement;
 pub mod odds;
 pub mod outcome;
+pub mod reactions;
 mod resolve;
 mod rules;
 pub mod weather;

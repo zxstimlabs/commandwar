@@ -299,7 +299,8 @@ reactions: {
 - **Effects** go to the `Subject`, the charge's `Target`, the subject's
   `Friends` or `Enemies`, or all `Blocks`, narrowed by `tags` and by distance
   from the subject (`within`, centre to centre). Each adds to a block's
-  `morale`, `disorder` or `fatigue`, each held within 0..1.
+  `morale`, `disorder` or `fatigue`, each held within 0..1; morale never rises
+  past the most the block can have.
 - Reactions fire in key order, after everything else in the tick that caused
   them, and their effects never set off further reactions in the same tick.
 - Keyed by name, so a later pack can change or remove one, as with modifiers.

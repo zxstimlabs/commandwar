@@ -9,6 +9,7 @@ use cw_math::{Fx, Vec2};
 use serde::{Deserialize, Serialize};
 use warcomputer::links::LinkDef;
 use warcomputer::modifiers::Modifier;
+use warcomputer::reactions::Reaction;
 use warcomputer::weather::{GroundDef, WeatherDef};
 use warcomputer::{Rules, WeaponProfile};
 
@@ -466,6 +467,8 @@ pub struct Era {
     pub formations: Vec<Formation>,
     /// The `modifiers` section, in key order.
     pub modifiers: Vec<Modifier>,
+    /// The `reactions` section, in key order.
+    pub reactions: Vec<Reaction>,
     /// Weapon keys, indexed by `WeaponId`, for modifiers.
     pub weapon_keys: Vec<String>,
     /// Indexed by `LinkId`, in key order. A pack with no `links` has one: a
@@ -493,6 +496,7 @@ pub struct EraDef {
     pub terrain: BTreeMap<String, TerrainDef>,
     pub formations: BTreeMap<String, FormationDef>,
     pub modifiers: BTreeMap<String, Modifier>,
+    pub reactions: BTreeMap<String, Reaction>,
     pub links: BTreeMap<String, LinkDef>,
     pub signals: BTreeMap<String, SignalDef>,
     pub weather: BTreeMap<String, WeatherDef>,
@@ -500,7 +504,8 @@ pub struct EraDef {
 }
 
 impl Era {
-    /// Reads the `rules`, `formations`, `modifiers`, `links`, `signals`, `weather` and `ground` (all optional),
+    /// Reads the `rules`, `formations`, `modifiers`, `reactions`, `links`, `signals`, `weather` and `ground` (all
+    /// optional),
     /// `weapons`, `blocks` and `terrain` sections of merged War Pack content; `section` returns
     /// one as RON text.
     pub fn load(section: impl Fn(&str) -> Option<String>) -> Result<Era, LoadError> {
@@ -512,6 +517,7 @@ impl Era {
             terrain: read_section(&section, "terrain", true, &mut problems),
             formations: read_section(&section, "formations", false, &mut problems),
             modifiers: read_section(&section, "modifiers", false, &mut problems),
+            reactions: read_section(&section, "reactions", false, &mut problems),
             links: read_section(&section, "links", false, &mut problems),
             signals: read_section(&section, "signals", false, &mut problems),
             weather: read_section(&section, "weather", false, &mut problems),
@@ -523,8 +529,19 @@ impl Era {
     }
 
     pub fn compile(def: EraDef) -> Result<Era, LoadError> {
-        let EraDef { rules, weapons, blocks, terrain, formations, modifiers, mut links, signals, weather, ground } =
-            def;
+        let EraDef {
+            rules,
+            weapons,
+            blocks,
+            terrain,
+            formations,
+            modifiers,
+            reactions,
+            mut links,
+            signals,
+            weather,
+            ground,
+        } = def;
         let mut problems = Problems::default();
         if links.is_empty() {
             links.insert("courier".into(), LinkDef { name: "Courier".into(), ..LinkDef::default() });
@@ -717,6 +734,23 @@ impl Era {
                 problems.add("modifiers", key, format!("unknown ground cover {g}"));
             }
         }
+        for (key, r) in &reactions {
+            if let Some(p) = r.problem() {
+                problems.add("reactions", key, p);
+            }
+            let tags = r.subject.iter().chain(&r.target).chain(r.effects.iter().flat_map(|e| &e.tags));
+            for t in tags {
+                let carried = unit_types.iter().any(|u| u.has_tag(t)) || formations.iter().any(|f| f.tags.contains(t));
+                if !carried {
+                    problems.add("reactions", key, format!("no block type or formation has the tag {t}"));
+                }
+            }
+            for w in &r.weather {
+                if !skies.iter().any(|s| &s.key == w || s.tags.contains(w)) {
+                    problems.add("reactions", key, format!("no weather is called or tagged {w}"));
+                }
+            }
+        }
         problems.finish(Era {
             rules,
             weapons: weapons.into_values().collect(),
@@ -724,6 +758,7 @@ impl Era {
             terrain: kinds,
             formations,
             modifiers: modifiers.into_values().collect(),
+            reactions: reactions.into_values().collect(),
             weapon_keys,
             links: links
                 .into_iter()

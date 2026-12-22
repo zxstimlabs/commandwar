@@ -627,12 +627,17 @@ impl World {
         Aspect::of(if at == from { u.pos } else { at }, u.facing, from)
     }
 
+    /// The tags `unit` carries: its type's, and its formation's.
+    pub fn tags_of(&self, unit: UnitId) -> [&[String]; 2] {
+        [&self.unit_type(unit).tags, self.formation_of(unit).map_or(&[][..], |f| &f.tags[..])]
+    }
+
     /// `unit` as modifiers see it.
     fn party(&self, unit: UnitId) -> Party<'_> {
         let u = self.unit(unit);
         let formation = self.formation_of(unit);
         Party {
-            tags: [&self.unit_type(unit).tags, formation.map_or(&[][..], |f| &f.tags[..])],
+            tags: self.tags_of(unit),
             formation: formation.map(|f| f.key.as_str()),
             terrain: &self.era.terrain(self.map.terrain_at(u.pos)).key,
             state: u.state,
