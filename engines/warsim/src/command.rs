@@ -3,6 +3,7 @@ use std::fmt;
 use cw_math::{Fx, Vec2};
 use serde::{Deserialize, Serialize};
 use warcomputer::links::{Route, Transmission, transmit};
+use warcomputer::weather::signal_reach;
 
 use crate::data::{FormationId, Link, LinkId, SignalId};
 use crate::directive::{Directive, Trigger};
@@ -382,8 +383,11 @@ impl World {
         let side = self.side_of(a);
         let (from, to) = (self.pos_of(a), self.pos_of(b));
         let command = &self.era.rules.command;
-        let line_of_sight =
-            link.needs_line_of_sight && self.map.line_of_sight(from, self.eye_of(a), to, self.eye_of(b));
+        // Flags and lamps reach no farther than one sees in this weather.
+        let reach = signal_reach(link.range, self.weather_def());
+        let line_of_sight = link.needs_line_of_sight
+            && reach.is_none_or(|r| from.distance(to) <= r)
+            && self.map.line_of_sight(from, self.eye_of(a), to, self.eye_of(b));
         let enemies = || self.units.iter().filter(|u| u.side != side && u.fighting());
         let exposure = if link.capture_risk > Fx::ZERO && !link.instant {
             // Share of points along the road within reach of an enemy block.
@@ -408,8 +412,9 @@ impl World {
                 .map(|(_, j)| j.power)
                 .max()
                 .unwrap_or(Fx::ZERO)
+                .max(self.weather_def().map_or(Fx::ZERO, |w| w.interference))
         };
-        Route { distance: from.distance(to), line_of_sight, exposure, jamming }
+        Route { distance: from.distance(to), line_of_sight, exposure, jamming, going: self.courier_going() }
     }
 }
 

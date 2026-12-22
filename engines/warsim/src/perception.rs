@@ -5,6 +5,7 @@
 use cw_math::{Fx, Vec2};
 use warcomputer::MoraleState;
 use warcomputer::cohesion::Cohesion;
+use warcomputer::weather::GroundNow;
 
 use crate::data::{Era, FormationId, Rect, UnitTypeId};
 use crate::directive::Directive;
@@ -109,8 +110,11 @@ pub struct Perception<'a> {
     /// Every enemy contact the side has, lost ones included. Blocks that have
     /// left the battle are gone from it: everyone sees an army melt away.
     pub enemies: Vec<SeenEnemy>,
-    /// The battle's weather, ground and light, for modifiers.
+    /// The battle's conditions, the weather's among them, for modifiers. Anyone
+    /// can look at the sky.
     pub conditions: &'a [String],
+    /// What lies on the ground, for modifiers.
+    pub ground: GroundNow<'a>,
 }
 
 impl World {
@@ -203,7 +207,8 @@ impl World {
             enemy_zones: self.sides.iter().filter(|o| o.id != side).map(|o| o.deploy_zone).collect(),
             own,
             enemies,
-            conditions: &self.conditions,
+            conditions: &self.conditions_now,
+            ground: self.ground_now(),
         }
     }
 }

@@ -34,13 +34,16 @@ mod world;
 
 pub use command::{Command, CommandError};
 pub use data::{
-    Era, EraDef, Formation, FormationId, Jammer, Link, LinkId, LoadError, Problem, Rect, Scenario, Signal, SignalId,
-    Terrain, TerrainId, UnitType, UnitTypeId,
+    Era, EraDef, Formation, FormationId, GroundCover, Jammer, Link, LinkId, LoadError, Problem, Rect, Scenario, Signal,
+    SignalId, Terrain, TerrainId, UnitType, UnitTypeId, Weather, WeatherChangeDef, WeatherId, WeatherPlanDef,
 };
 pub use directive::{Directive, Limit, Task, Trigger};
 pub use event::{EndReason, Event};
 pub use footprint::Footprint;
-pub use info::{BattleInfo, FormationInfo, LeaderInfo, LinkInfo, MapInfo, SideInfo, SignalInfo, TypeInfo, UnitInfo};
+pub use info::{
+    BattleInfo, FormationInfo, GroundInfo, LeaderInfo, LinkInfo, MapInfo, SideInfo, SignalInfo, TypeInfo, UnitInfo,
+    WeatherInfo, WeatherNow,
+};
 pub use map::Map;
 pub use perception::{KnownLeader, OwnUnit, Perception, SeenEnemy};
 pub use picture::{Contact, ContactId, LeaderEntry, Observation, OwnEntry, Picture, Report};
@@ -62,5 +65,6 @@ mod ts_export {
         super::Event::export_all(&cfg).unwrap();
         super::BattleInfo::export_all(&cfg).unwrap();
         super::Phase::export_all(&cfg).unwrap();
+        super::WeatherNow::export_all(&cfg).unwrap();
     }
 }

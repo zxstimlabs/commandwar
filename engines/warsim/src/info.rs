@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use crate::data::{FormationId, Rect, SignalId};
+use crate::data::{FormationId, Rect, SignalId, WeatherId};
 use crate::world::{LeaderId, SideId, TICK_SECS, UnitId, World};
 
 #[derive(Clone, Debug, Serialize)]
@@ -13,8 +13,14 @@ pub struct BattleInfo {
     pub name: String,
     pub description: String,
     pub era: String,
-    /// Weather, ground and light, as War Pack keys such as "rain".
+    /// Conditions the scenario names beyond the weather, as War Pack keys.
     pub conditions: Vec<String>,
+    /// Every kind of weather in the War Packs, indexed by `WeatherId`. Which one
+    /// is blowing, and what lies on the ground, comes with `WeatherNow`.
+    pub weather: Vec<WeatherInfo>,
+    /// Every ground cover in the War Packs (mud, snow), in the order
+    /// `WeatherNow::ground` gives them.
+    pub ground: Vec<GroundInfo>,
     pub tick_secs: f64,
     pub max_ticks: u32,
     /// An army quits the field when the share of its men in fighting units drops below this.
@@ -44,6 +50,32 @@ pub struct LeaderInfo {
     pub name: String,
     /// The commander above him; none when he answers to the general.
     pub superior: Option<LeaderId>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct WeatherInfo {
+    pub key: String,
+    pub name: String,
+    /// The pack's words for it: `wet`, `cold`, `fog`.
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct GroundInfo {
+    pub key: String,
+    pub name: String,
+}
+
+/// The weather now. Everyone sees it; no one sees what is still to come.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct WeatherNow {
+    /// An index into `BattleInfo::weather`; none in fair weather.
+    pub weather: Option<WeatherId>,
+    /// How thick each ground cover lies, 0..1, in `BattleInfo::ground` order.
+    pub ground: Vec<f64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -159,6 +191,13 @@ impl World {
             description: self.description.clone(),
             era: self.era_name.clone(),
             conditions: self.conditions.clone(),
+            weather: self
+                .era
+                .weather
+                .iter()
+                .map(|w| WeatherInfo { key: w.key.clone(), name: w.name.clone(), tags: w.tags.clone() })
+                .collect(),
+            ground: self.era.ground.iter().map(|g| GroundInfo { key: g.key.clone(), name: g.name.clone() }).collect(),
             tick_secs: TICK_SECS.to_f64(),
             max_ticks: self.max_ticks,
             army_breaks_below: self.era.rules.outcome.army_breaks_below.to_f64(),
@@ -258,5 +297,10 @@ impl World {
                 })
                 .collect(),
         }
+    }
+
+    /// The weather now, as anyone on the field sees it.
+    pub fn weather_now(&self) -> WeatherNow {
+        WeatherNow { weather: self.weather, ground: self.ground.iter().map(|g| g.to_f64()).collect() }
     }
 }

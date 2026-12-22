@@ -9,6 +9,7 @@ use cw_math::{Fx, Vec2};
 use serde::{Deserialize, Serialize};
 use warcomputer::links::LinkDef;
 use warcomputer::modifiers::Modifier;
+use warcomputer::weather::{GroundDef, WeatherDef};
 use warcomputer::{Rules, WeaponProfile};
 
 use crate::map::{Map, MapDef};
@@ -119,6 +120,18 @@ fn read_section<T: serde::de::DeserializeOwned + Default>(
 pub struct TerrainId(pub u8);
 
 impl TerrainId {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// A kind of weather, by its place in `Era::weather`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct WeatherId(pub u8);
+
+impl WeatherId {
     pub fn index(self) -> usize {
         self.0 as usize
     }
@@ -272,6 +285,11 @@ pub struct TerrainDef {
     /// observer's sight range (1 = no concealment).
     #[serde(default = "one")]
     pub conceal: Fx,
+    /// Share of a block's speed each ground cover takes away here where it lies
+    /// thickest, 0..1: `{ "mud": 0.5, "snow": 0.6 }`. Little on a road, much in
+    /// a ploughed field.
+    #[serde(default)]
+    pub slows: BTreeMap<String, Fx>,
 }
 
 /// A block type, from the `blocks` section.
@@ -393,11 +411,43 @@ impl std::ops::Deref for UnitType {
 pub struct Terrain {
     pub key: String,
     pub def: TerrainDef,
+    /// `slows`, by ground cover, indexed like `Era::ground`.
+    pub slows_by_cover: Vec<Fx>,
 }
 
 impl std::ops::Deref for Terrain {
     type Target = TerrainDef;
     fn deref(&self) -> &TerrainDef {
+        &self.def
+    }
+}
+
+/// A kind of weather with its key.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Weather {
+    pub key: String,
+    pub def: WeatherDef,
+    /// `builds`, by ground cover, indexed like `Era::ground`.
+    pub builds_by_cover: Vec<Fx>,
+}
+
+/// Something that builds up on the ground, with its key.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct GroundCover {
+    pub key: String,
+    pub def: GroundDef,
+}
+
+impl std::ops::Deref for GroundCover {
+    type Target = GroundDef;
+    fn deref(&self) -> &GroundDef {
+        &self.def
+    }
+}
+
+impl std::ops::Deref for Weather {
+    type Target = WeatherDef;
+    fn deref(&self) -> &WeatherDef {
         &self.def
     }
 }
@@ -426,6 +476,12 @@ pub struct Era {
     pub command_links: Vec<LinkId>,
     /// Indexed by `SignalId`, in key order.
     pub signals: Vec<Signal>,
+    /// Indexed by `WeatherId`, in key order.
+    pub weather: Vec<Weather>,
+    /// What builds up on the ground, in key order.
+    pub ground: Vec<GroundCover>,
+    /// The ground covers' keys, for modifiers.
+    pub ground_keys: Vec<String>,
 }
 
 /// The War Pack sections an era is made from, parsed but not yet checked.
@@ -439,10 +495,12 @@ pub struct EraDef {
     pub modifiers: BTreeMap<String, Modifier>,
     pub links: BTreeMap<String, LinkDef>,
     pub signals: BTreeMap<String, SignalDef>,
+    pub weather: BTreeMap<String, WeatherDef>,
+    pub ground: BTreeMap<String, GroundDef>,
 }
 
 impl Era {
-    /// Reads the `rules`, `formations`, `modifiers`, `links` and `signals` (all optional),
+    /// Reads the `rules`, `formations`, `modifiers`, `links`, `signals`, `weather` and `ground` (all optional),
     /// `weapons`, `blocks` and `terrain` sections of merged War Pack content; `section` returns
     /// one as RON text.
     pub fn load(section: impl Fn(&str) -> Option<String>) -> Result<Era, LoadError> {
@@ -456,6 +514,8 @@ impl Era {
             modifiers: read_section(&section, "modifiers", false, &mut problems),
             links: read_section(&section, "links", false, &mut problems),
             signals: read_section(&section, "signals", false, &mut problems),
+            weather: read_section(&section, "weather", false, &mut problems),
+            ground: read_section(&section, "ground", false, &mut problems),
         };
         // A section that didn't read would make everything that names it look wrong.
         problems.finish(())?;
@@ -463,7 +523,8 @@ impl Era {
     }
 
     pub fn compile(def: EraDef) -> Result<Era, LoadError> {
-        let EraDef { rules, weapons, blocks, terrain, formations, modifiers, mut links, signals } = def;
+        let EraDef { rules, weapons, blocks, terrain, formations, modifiers, mut links, signals, weather, ground } =
+            def;
         let mut problems = Problems::default();
         if links.is_empty() {
             links.insert("courier".into(), LinkDef { name: "Courier".into(), ..LinkDef::default() });
@@ -570,6 +631,25 @@ impl Era {
             def.charge_distance.get_or_insert(rules.combat.charge_distance);
             unit_types.push(UnitType { key: key.clone(), def, weapon, formation_ids, link_ids });
         }
+        let mut covers = Vec::new();
+        for (key, g) in ground {
+            if let Some(p) = g.problem() {
+                problems.add("ground", &key, p);
+            }
+            let mut def = g;
+            if def.name.is_empty() {
+                def.name.clone_from(&key);
+            }
+            covers.push(GroundCover { key, def });
+        }
+        let ground_keys: Vec<String> = covers.iter().map(|c| c.key.clone()).collect();
+        // A per-cover table from a map by key, reporting covers that don't exist.
+        let by_cover = |section: &str, key: &str, map: &BTreeMap<String, Fx>, problems: &mut Problems| {
+            for k in map.keys().filter(|k| !ground_keys.contains(k)) {
+                problems.add(section, key, format!("unknown ground cover {k}"));
+            }
+            ground_keys.iter().map(|k| map.get(k).copied().unwrap_or(Fx::ZERO)).collect::<Vec<Fx>>()
+        };
         if terrain.len() > usize::from(u8::MAX) {
             problems.section("terrain", "at most 255 kinds");
         }
@@ -583,11 +663,30 @@ impl Era {
                     "move_mult and obstruction can't be negative; cover and conceal must be in 0..1",
                 );
             }
+            if t.slows.values().any(|&v| v < Fx::ZERO || v >= Fx::ONE) {
+                problems.add("terrain", &key, "slows must be at least 0 and below 1, or nothing could move");
+            }
+            let slows_by_cover = by_cover("terrain", &key, &t.slows, &mut problems);
             let mut def = t;
             if def.name.is_empty() {
                 def.name.clone_from(&key);
             }
-            kinds.push(Terrain { key, def });
+            kinds.push(Terrain { key, def, slows_by_cover });
+        }
+        if weather.len() > usize::from(u8::MAX) {
+            problems.section("weather", "at most 255 kinds");
+        }
+        let mut skies = Vec::new();
+        for (key, w) in weather {
+            if let Some(p) = w.problem() {
+                problems.add("weather", &key, p);
+            }
+            let builds_by_cover = by_cover("weather", &key, &w.builds, &mut problems);
+            let mut def = w;
+            if def.name.is_empty() {
+                def.name.clone_from(&key);
+            }
+            skies.push(Weather { key, def, builds_by_cover });
         }
         let formations: Vec<Formation> = formations.into_iter().map(|(key, def)| Formation { key, def }).collect();
         let weapon_keys: Vec<String> = weapons.keys().cloned().collect();
@@ -614,6 +713,9 @@ impl Era {
             for wk in w.weapon.iter().filter(|wk| !weapon_keys.contains(wk)) {
                 problems.add("modifiers", key, format!("unknown weapon {wk}"));
             }
+            for g in w.ground.keys().chain(w.ground_below.keys()).filter(|g| !ground_keys.contains(g)) {
+                problems.add("modifiers", key, format!("unknown ground cover {g}"));
+            }
         }
         problems.finish(Era {
             rules,
@@ -634,6 +736,9 @@ impl Era {
                 .collect(),
             command_links: general_links,
             signals: signal_list,
+            weather: skies,
+            ground: covers,
+            ground_keys,
         })
     }
 
@@ -671,6 +776,14 @@ impl Era {
 
     pub fn terrain_id(&self, key: &str) -> Option<TerrainId> {
         self.terrain.iter().position(|t| t.key == key).map(|i| TerrainId(i as u8))
+    }
+
+    pub fn weather(&self, id: WeatherId) -> &Weather {
+        &self.weather[id.index()]
+    }
+
+    pub fn weather_id(&self, key: &str) -> Option<WeatherId> {
+        self.weather.iter().position(|w| w.key == key).map(|i| WeatherId(i as u8))
     }
 }
 
@@ -763,10 +876,43 @@ pub struct ScenarioDef {
     /// The battle ends after this many minutes of battle time.
     #[serde(default = "default_minutes")]
     pub max_minutes: u32,
-    /// The weather, ground and light, such as "rain" or "soaked_ground", for
-    /// modifiers to test.
+    /// Conditions for modifiers to test that the weather doesn't cover, such as
+    /// "night".
     #[serde(default)]
     pub conditions: Vec<String>,
+    /// The weather the battle starts in, how wet the ground is, and how the
+    /// weather changes. Fair and dry when left out.
+    #[serde(default)]
+    pub weather: WeatherPlanDef,
+}
+
+/// A scenario's weather.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WeatherPlanDef {
+    /// A key in the `weather` section. Fair weather, which changes nothing,
+    /// when left out.
+    pub start: Option<String>,
+    /// How thick each ground cover lies when the battle starts, 0..1:
+    /// `{ "mud": 0.7 }` after a night's rain.
+    pub ground: BTreeMap<String, Fx>,
+    pub changes: Vec<WeatherChangeDef>,
+}
+
+/// A change in the weather.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeatherChangeDef {
+    /// Minutes into the battle.
+    pub after: u32,
+    /// It comes at some time within this many minutes after `after`.
+    #[serde(default)]
+    pub within: u32,
+    /// The weather it turns to: a key in the `weather` section.
+    pub to: String,
+    /// The chance it happens at all.
+    #[serde(default = "one")]
+    pub chance: Fx,
 }
 
 /// A validated scenario with its map built.
@@ -832,6 +978,22 @@ impl Scenario {
                     problem(format!("{} / {}: fatigue must be in 0..1", side.name, u.name));
                 }
             }
+        }
+        let plan = &def.weather;
+        let kinds = plan.start.iter().chain(plan.changes.iter().map(|c| &c.to));
+        for k in kinds.filter(|k| era.weather_id(k).is_none()) {
+            problem(format!("weather: unknown weather {k}"));
+        }
+        for (k, &v) in &plan.ground {
+            if !era.ground_keys.contains(k) {
+                problem(format!("weather: unknown ground cover {k}"));
+            }
+            if v < Fx::ZERO || v > Fx::ONE {
+                problem(format!("weather: {k} must be in 0..1"));
+            }
+        }
+        if plan.changes.iter().any(|c| c.chance < Fx::ZERO || c.chance > Fx::ONE) {
+            problem("weather: a change's chance must be in 0..1".into());
         }
         match map {
             Ok(map) => problems.finish(Scenario { def, map }),

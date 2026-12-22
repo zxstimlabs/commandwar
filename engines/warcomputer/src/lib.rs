@@ -42,6 +42,7 @@ pub mod odds;
 pub mod outcome;
 mod resolve;
 mod rules;
+pub mod weather;
 
 pub use morale::{
     MoraleState, RecoveryInput, ShockInput, casualty_shock, direct_shock, discipline_factor, morale_cap, morale_state,

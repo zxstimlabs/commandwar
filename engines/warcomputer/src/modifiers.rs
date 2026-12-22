@@ -10,9 +10,12 @@
 //! }
 //! ```
 
+use std::collections::BTreeMap;
+
 use cw_math::Fx;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::weather::GroundNow;
 use crate::{Aspect, MoraleState};
 
 /// What kind of blow.
@@ -59,9 +62,14 @@ pub struct When {
     pub max_range: Option<Fx>,
     /// The target's side hadn't seen the attacker, and it wasn't already fighting.
     pub surprised: Option<bool>,
-    /// The battle's conditions, from its scenario: weather, ground, light.
+    /// The battle's conditions: the weather now (its key and its tags) and any
+    /// the scenario names. Any one of them will do.
     #[serde(deserialize_with = "one_or_many")]
     pub conditions: Vec<String>,
+    /// Ground covers that lie at least this thick, 0..1: `{ "mud": 0.5 }`.
+    pub ground: BTreeMap<String, Fx>,
+    /// Ground covers that lie thinner than this.
+    pub ground_below: BTreeMap<String, Fx>,
 }
 
 /// A rule written as data: conditions, and the quantities it multiplies.
@@ -124,6 +132,8 @@ pub struct Situation<'a> {
     pub range: Fx,
     pub surprised: bool,
     pub conditions: &'a [String],
+    /// What lies on the ground.
+    pub ground: GroundNow<'a>,
 }
 
 /// The product of every matching modifier's effects.
@@ -168,6 +178,8 @@ impl Modifier {
             && w.max_range.is_none_or(|r| fighting && s.range <= r)
             && w.surprised.is_none_or(|v| fighting && v == s.surprised)
             && (w.conditions.is_empty() || w.conditions.iter().any(|c| s.conditions.contains(c)))
+            && w.ground.iter().all(|(k, &at_least)| s.ground.level(k) >= at_least)
+            && w.ground_below.iter().all(|(k, &below)| s.ground.level(k) < below)
     }
 }
 
@@ -217,6 +229,7 @@ mod tests {
         let square = tags(&["square"]);
         let none: Vec<String> = Vec::new();
         let rain = tags(&["rain"]);
+        let mud = tags(&["mud"]);
         let attacker = Party { tags: [&horse, &none], formation: None, terrain: "open", state: MoraleState::Steady };
         let target =
             Party { tags: [&foot, &square], formation: Some("square"), terrain: "open", state: MoraleState::Shaken };
@@ -229,6 +242,7 @@ mod tests {
             range: Fx::from_int(30),
             surprised: false,
             conditions: &rain,
+            ground: GroundNow { keys: &mud, levels: &[Fx::ratio(6, 10)] },
         };
         let m = |when: When| Modifier {
             when,
@@ -257,6 +271,11 @@ mod tests {
         assert!(!w(|w| w.min_range = Some(Fx::from_int(40))).applies(&s));
         assert!(w(|w| w.conditions = tags(&["rain", "fog"])).applies(&s));
         assert!(!w(|w| w.conditions = tags(&["fog"])).applies(&s));
+        assert!(w(|w| w.ground = BTreeMap::from([("mud".to_string(), Fx::ratio(5, 10))])).applies(&s));
+        assert!(!w(|w| w.ground = BTreeMap::from([("mud".to_string(), Fx::ratio(7, 10))])).applies(&s));
+        assert!(!w(|w| w.ground = BTreeMap::from([("snow".to_string(), Fx::ratio(1, 10))])).applies(&s));
+        assert!(w(|w| w.ground_below = BTreeMap::from([("mud".to_string(), Fx::ratio(7, 10))])).applies(&s));
+        assert!(!w(|w| w.ground_below = BTreeMap::from([("mud".to_string(), Fx::ratio(6, 10))])).applies(&s));
         assert!(!w(|w| w.surprised = Some(true)).applies(&s));
 
         let e = effects(&[w(|_| {}), w(|w| w.attack = Some(Attack::Fire))], &s);

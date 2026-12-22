@@ -65,8 +65,12 @@ pub struct Route {
     /// 0..1: the share of the route that runs near the enemy. Measured only for
     /// links that can be captured.
     pub exposure: Fx,
-    /// 0..1: the strongest enemy jamming at either end.
+    /// 0..1: the strongest enemy jamming at either end, or the weather's
+    /// interference if worse.
     pub jamming: Fx,
+    /// The share of its speed a messenger keeps on the way: mud and snow slow
+    /// it. 1 on good going.
+    pub going: Fx,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,9 +86,10 @@ pub enum Transmission {
 }
 
 /// Whole seconds for a message to travel `distance` metres over `link`, counting
-/// the base delay. At least one second.
-pub fn travel_secs(link: &LinkDef, distance: Fx) -> u32 {
-    let secs = if link.instant { link.base_delay } else { link.base_delay + distance / link.speed };
+/// the base delay, with its messenger keeping `going` of its speed. At least one
+/// second.
+pub fn travel_secs(link: &LinkDef, distance: Fx, going: Fx) -> u32 {
+    let secs = if link.instant { link.base_delay } else { link.base_delay + distance / (link.speed * going) };
     (secs.floor_int() + i64::from(!secs.fract().is_zero())).clamp(1, i64::from(u32::MAX / 2)) as u32
 }
 
@@ -103,7 +108,7 @@ pub fn transmit(link: &LinkDef, route: &Route, rng: &mut Rng) -> Transmission {
     }
     let risk = if link.instant { Fx::ZERO } else { link.capture_risk * route.exposure };
     let captured = risk > Fx::ZERO && rng.chance(risk);
-    Transmission::Sent { secs: travel_secs(link, route.distance), captured }
+    Transmission::Sent { secs: travel_secs(link, route.distance, route.going), captured }
 }
 
 #[cfg(test)]
@@ -111,19 +116,28 @@ mod tests {
     use super::*;
 
     fn route(distance: i64) -> Route {
-        Route { distance: Fx::from_int(distance), line_of_sight: true, exposure: Fx::ZERO, jamming: Fx::ZERO }
+        Route {
+            distance: Fx::from_int(distance),
+            line_of_sight: true,
+            exposure: Fx::ZERO,
+            jamming: Fx::ZERO,
+            going: Fx::ONE,
+        }
     }
 
     #[test]
     fn messengers_ride_and_signals_do_not() {
         let courier = LinkDef::default();
-        assert_eq!(travel_secs(&courier, Fx::ZERO), 20);
-        assert_eq!(travel_secs(&courier, Fx::from_int(600)), 120);
-        assert_eq!(travel_secs(&courier, Fx::from_int(601)), 121);
+        assert_eq!(travel_secs(&courier, Fx::ZERO, Fx::ONE), 20);
+        assert_eq!(travel_secs(&courier, Fx::from_int(600), Fx::ONE), 120);
+        assert_eq!(travel_secs(&courier, Fx::from_int(601), Fx::ONE), 121);
         let flags = LinkDef { instant: true, base_delay: Fx::from_int(5), ..LinkDef::default() };
-        assert_eq!(travel_secs(&flags, Fx::from_int(5000)), 5);
+        assert_eq!(travel_secs(&flags, Fx::from_int(5000), Fx::ONE), 5);
         let wire = LinkDef { instant: true, base_delay: Fx::ZERO, ..LinkDef::default() };
-        assert_eq!(travel_secs(&wire, Fx::ZERO), 1, "at least a second");
+        assert_eq!(travel_secs(&wire, Fx::ZERO, Fx::ONE), 1, "at least a second");
+        // Through mud at half speed, the ride takes twice as long.
+        assert_eq!(travel_secs(&courier, Fx::from_int(600), Fx::ratio(1, 2)), 220);
+        assert_eq!(travel_secs(&flags, Fx::from_int(5000), Fx::ratio(1, 2)), 5, "signals don't ride");
     }
 
     #[test]

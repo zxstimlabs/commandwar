@@ -38,12 +38,14 @@ Each content file is a RON struct whose fields are **sections**:
 | `rules` | WarComputer | Every number the rules use: combat, morale, movement, command, outcome |
 | `weapons` | WarSim, WarComputer | Weapons by key: rate of fire, lethality by range, ammunition |
 | `blocks` | WarSim | Block types by key: tags, men, speed, weapon, melee, morale, size |
-| `terrain` | WarSim | Ground by key: name, speed, cover, sight blocked, concealment |
+| `terrain` | WarSim | Ground by key: name, speed, cover, sight blocked, concealment, how much each ground cover slows it |
 | `formations` | WarSim | Formations by key: width, depth, speed, density, all-round, time to form, tags |
 | `modifiers` | WarComputer | Era rules as data: conditions, and what they multiply |
 | `links` | WarComputer | How orders travel: messengers, flags, wires, radio |
 | `signals` | WarSim | Calls every commander within reach hears at once: trumpets, flares, a radio net |
-| `scenarios` | WarSim | Battles by id: map, sides, armies |
+| `weather` | WarSim, WarComputer | Kinds of weather by key, built from primitives: sight, what builds up on the ground, fatigue, recovery, interference, tags |
+| `ground` | WarSim, WarComputer | Ground covers by key, such as mud and snow: how fast they fade, how much they slow messengers |
+| `scenarios` | WarSim | Battles by id: map, sides, armies, weather |
 | `art` | Front-ends only | How the battle is presented, such as `menu_map: "papyrus"` |
 
 `modifiers` add rules without code. Each one has conditions (`when`) and multiplies
@@ -52,15 +54,38 @@ Each content file is a RON struct whose fields are **sections**:
 ```ron
 modifiers: {
     "horse_against_square": (when: (attacker: "mounted", target_formation: "square", attack: Melee), power: 0.4),
-    "rain_on_powder": (when: (attack: Fire, conditions: "rain"), lethality: 0.5),
+    "rain_on_powder": (when: (attack: Fire, conditions: "wet"), lethality: 0.5),
+    "charging_in_mud": (when: (attack: Charge, ground: { "mud": 0.5 }), impact: 0.6),
 }
 ```
 
 Conditions can test the attack (`Fire`, `Melee`, `Charge`, `Pursuit`), the
 attacker's and target's tags, formations, terrain and morale states, the weapon,
-the aspect, the range, surprise, and the scenario's `conditions`. A list holds
-when any of its entries does. Names that exist nowhere in the packs are errors,
-so typos are caught when the battle loads.
+the aspect, the range, surprise, the battle's `conditions` (the weather now, its
+tags, and any the scenario names), and what lies on the ground (`ground` at
+least so thick, `ground_below` thinner). A list holds when any of its entries
+does. Names that exist nowhere in the packs are errors, so typos are caught when
+the battle loads.
+
+`weather` kinds are built from primitives, so a pack can have rain, a heat wave,
+snow, a storm or a dust storm without engine code: `sight` (×) and
+`sight_limit` (metres), `builds` (how much of each ground cover builds up an
+hour; negative clears it), `fatigue` and `recovery` (×), `interference` (0..1, on
+instant links) and `tags`. `ground` covers such as mud and snow lie 0..1 thick,
+fade by `fades_per_hour`, and slow messengers by `courier`; each terrain kind's
+`slows` says how much they slow blocks there. A scenario sets the weather:
+
+```ron
+weather: (
+    start: "fog",
+    ground: { "mud": 0.7 },
+    changes: [(after: 60, to: "clear"), (after: 180, within: 60, to: "rain", chance: 0.4)],
+),
+```
+
+Changes come `after` so many minutes; `within` spreads one over a window and
+`chance` may cancel it, both decided by the seed. The full palettes are in
+`napoleonic/weather.ron` and `roman/weather.ron`.
 
 `links` are the ways orders travel. A messenger has a `speed` and a `base_delay`
 and can be taken on the road (`capture_risk`, near enemy blocks); an `instant`

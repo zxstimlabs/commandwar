@@ -5,5 +5,5 @@
     description: "The Roman Republic at war, c. 200–30 BC: legions against Gauls, Carthaginians and Hellenistic kingdoms.",
     authors: ["CommandWar contributors"],
     license: "CC-BY-SA-4.0",
-    files: ["rules.ron", "blocks.ron", "terrain.ron"],
+    files: ["rules.ron", "blocks.ron", "terrain.ron", "weather.ron"],
 )

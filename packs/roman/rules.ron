@@ -65,5 +65,12 @@
         "testudo_against_missiles": (when: (attack: Fire, target_formation: "testudo"), lethality: 0.3),
         "testudo_throws_little": (when: (attack: Fire, attacker_formation: "testudo"), lethality: 0.2),
         "testudo_fights_badly": (when: (attack: Melee, attacker_formation: "testudo"), power: 0.6),
+        // The weather (weather.ron). Wet bowstrings stretch and lose their cast.
+        "wet_bowstrings": (when: (attack: Fire, weapon: "bow", conditions: "wet"), lethality: 0.6),
+        // A gale carries arrows and slingshot off their mark.
+        "wind_on_missiles": (when: (attack: Fire, weapon: ["bow", "sling"], conditions: "wind"), lethality: 0.8),
+        // Horses flounder: a charge through mud or snow lands soft.
+        "charging_in_mud": (when: (attack: Charge, ground: { "mud": 0.5 }), impact: 0.6),
+        "charging_in_snow": (when: (attack: Charge, ground: { "snow": 0.4 }), impact: 0.7),
     },
 )

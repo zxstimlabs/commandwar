@@ -56,6 +56,7 @@ pub fn effects(view: &Perception, attack: Attack, me: &Sized, target: &Sized) ->
         range: me.pos.distance(target.pos),
         surprised: false,
         conditions: view.conditions,
+        ground: view.ground,
     };
     modifiers::effects(&era.modifiers, &s)
 }

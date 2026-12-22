@@ -67,5 +67,13 @@
         "square_fire": (when: (attack: Fire, attacker_formation: "square"), lethality: 0.5),
         // A column hits harder with the bayonet than a thin line.
         "column_shock": (when: (attack: Melee, attacker_formation: "column"), power: 1.2, shock: 1.2),
+        // The weather (weather.ron). Rain soaks the priming pan: many muskets misfire.
+        "rain_on_powder": (when: (attack: Fire, weapon: ["musket", "rifle"], conditions: "wet"), lethality: 0.6),
+        // Round shot buries itself in soft ground instead of bounding through the ranks.
+        "round_shot_in_mud": (when: (weapon: "cannon", ground: { "mud": 0.5 }), lethality: 0.6),
+        "round_shot_in_snow": (when: (weapon: "cannon", ground: { "snow": 0.4 }), lethality: 0.7),
+        // Horses flounder: a charge through mud or snow lands soft.
+        "charging_in_mud": (when: (attack: Charge, ground: { "mud": 0.5 }), impact: 0.6),
+        "charging_in_snow": (when: (attack: Charge, ground: { "snow": 0.4 }), impact: 0.7),
     },
 )

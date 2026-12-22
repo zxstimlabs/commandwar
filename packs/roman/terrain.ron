@@ -1,9 +1,13 @@
-// Roman Republic: what each kind of ground does to troops on it.
+// Roman Republic: what each kind of ground does to troops on it. `slows` is the
+// share of a block's speed each ground cover (weather.ron) takes away here when
+// it lies thickest.
 (
     terrain: {
-        "open":  (name: "Open ground", move_mult: 1.0,  cover: 0.0),
-        "woods": (name: "Woods",       move_mult: 0.5,  cover: 0.3, obstruction: 15, conceal: 0.3),
-        "town":  (name: "Town",        move_mult: 0.7,  cover: 0.4, obstruction: 6,  conceal: 0.5),
-        "marsh": (name: "Marsh",       move_mult: 0.35, cover: 0.0),
+        "open":  (name: "Open ground", move_mult: 1.0,  cover: 0.0, slows: { "mud": 0.5, "snow": 0.5 }),
+        "woods": (name: "Woods",       move_mult: 0.5,  cover: 0.3, obstruction: 15, conceal: 0.3,
+                  slows: { "mud": 0.2, "snow": 0.3 }),
+        "town":  (name: "Town",        move_mult: 0.7,  cover: 0.4, obstruction: 6,  conceal: 0.5,
+                  slows: { "mud": 0.1, "snow": 0.3 }),
+        "marsh": (name: "Marsh",       move_mult: 0.35, cover: 0.0, slows: { "mud": 0.3, "snow": 0.3 }),
     },
 )

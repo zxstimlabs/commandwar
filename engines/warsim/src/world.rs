@@ -4,9 +4,12 @@ use cw_math::{Checksum, Fx, Rng, Vec2};
 use serde::{Deserialize, Serialize};
 use warcomputer::cohesion::Cohesion;
 use warcomputer::modifiers::{Attack, Effects, Party, Situation, effects};
+use warcomputer::weather::{GroundNow, WeatherDef, sight, slowed};
 use warcomputer::{Aspect, Losses, MoraleState, morale_cap};
 
-use crate::data::{Era, Formation, FormationId, LinkId, LoadError, Rect, Scenario, SignalId, UnitType, UnitTypeId};
+use crate::data::{
+    Era, Formation, FormationId, LinkId, LoadError, Rect, Scenario, SignalId, Terrain, UnitType, UnitTypeId, WeatherId,
+};
 use crate::directive::Directive;
 use crate::footprint::Footprint;
 use crate::map::Map;
@@ -321,8 +324,18 @@ pub struct World {
     pub description: String,
     /// The era as players read it (the scenario's `era`).
     pub era_name: String,
-    /// The battle's weather, ground and light (the scenario's `conditions`).
+    /// Conditions the scenario names beyond the weather (the scenario's
+    /// `conditions`).
     pub conditions: Vec<String>,
+    /// The weather now; `None` is fair weather, which changes nothing.
+    pub weather: Option<WeatherId>,
+    /// How thick each ground cover lies, 0..1, indexed like `Era::ground`.
+    pub ground: Vec<Fx>,
+    /// The changes in the weather still to come, as (tick, weather), in order.
+    /// Decided by the seed when the battle loads. No player may know them.
+    pub weather_to_come: Vec<(u32, WeatherId)>,
+    /// `conditions` with the weather's key and tags: what modifiers test.
+    pub(crate) conditions_now: Vec<String>,
     pub sides: Vec<Side>,
     /// Indexed by `UnitId`. Units are never removed; see `Unit::gone`.
     pub units: Vec<Unit>,
@@ -444,6 +457,22 @@ impl World {
                 });
             }
         }
+        // The weather, its changes decided now by a stream of their own.
+        let plan = &def.weather;
+        let weather = plan.start.as_deref().and_then(|k| era.weather_id(k));
+        let ground = era.ground_keys.iter().map(|k| plan.ground.get(k).copied().unwrap_or(Fx::ZERO)).collect();
+        let mut sky = Rng::new(seed, WEATHER_STREAM);
+        let mut weather_to_come: Vec<(u32, WeatherId)> = Vec::new();
+        for c in &plan.changes {
+            let happens = c.chance >= Fx::ONE || sky.chance(c.chance);
+            let delay =
+                if c.within > 0 { (sky.unit() * Fx::from_int(i64::from(c.within) * 60)).floor_int() } else { 0 };
+            if let Some(to) = era.weather_id(&c.to).filter(|_| happens) {
+                weather_to_come.push((c.after.saturating_mul(60).saturating_add(delay as u32), to));
+            }
+        }
+        weather_to_come.sort_by_key(|&(at, _)| at);
+        let conditions_now = conditions_in(&def.conditions, &era, weather);
         let mut world = World {
             era: Arc::new(era),
             map: Arc::new(map),
@@ -451,6 +480,10 @@ impl World {
             description: def.description,
             era_name: def.era,
             conditions: def.conditions,
+            weather,
+            ground,
+            weather_to_come,
+            conditions_now,
             sides,
             units,
             leaders,
@@ -631,9 +664,41 @@ impl World {
             aspect: target.map_or(Aspect::Front, |t| self.struck_on(t, a.pos)),
             range: target.map_or(Fx::ZERO, |t| a.pos.distance(self.unit(t).pos)),
             surprised,
-            conditions: &self.conditions,
+            conditions: &self.conditions_now,
+            ground: self.ground_now(),
         };
         effects(&self.era.modifiers, &s)
+    }
+
+    /// The weather now, if it isn't fair.
+    pub fn weather_def(&self) -> Option<&WeatherDef> {
+        self.weather.map(|w| &self.era.weather(w).def)
+    }
+
+    /// What lies on the ground now.
+    pub fn ground_now(&self) -> GroundNow<'_> {
+        GroundNow { keys: &self.era.ground_keys, levels: &self.ground }
+    }
+
+    /// How far eyes that reach `range` in fair weather see now.
+    pub fn sight(&self, range: Fx) -> Fx {
+        sight(range, self.weather_def())
+    }
+
+    /// The share of its speed a block keeps on `terrain` with the ground as it is.
+    pub fn going(&self, terrain: &Terrain) -> Fx {
+        terrain.slows_by_cover.iter().zip(&self.ground).fold(Fx::ONE, |keep, (&s, &level)| keep * slowed(s, level))
+    }
+
+    /// The share of its speed a messenger keeps with the ground as it is.
+    pub fn courier_going(&self) -> Fx {
+        self.era.ground.iter().zip(&self.ground).fold(Fx::ONE, |keep, (c, &level)| keep * slowed(c.courier, level))
+    }
+
+    /// The weather changes to `to`, and modifiers see it.
+    pub(crate) fn turn_weather(&mut self, to: WeatherId) {
+        self.weather = Some(to);
+        self.conditions_now = conditions_in(&self.conditions, &self.era, self.weather);
     }
 
     /// Hasn't been hit for long enough to count as out of the fight.
@@ -767,7 +832,32 @@ impl World {
                 h.write_u64(u64::from(t) | 1 << 40);
             }
         }
+        // Written only when there is weather, so battles in fair weather keep
+        // the checksums they had before weather existed.
+        if self.weather.is_some() || self.ground.iter().any(|g| *g != Fx::ZERO) || !self.weather_to_come.is_empty() {
+            h.write_u64(self.weather.map_or(0, |w| u64::from(w.0) + 1) | 1 << 42);
+            for &g in &self.ground {
+                h.write_fx(g);
+            }
+            for &(at, to) in &self.weather_to_come {
+                h.write_u64(u64::from(at) | u64::from(to.0) << 32);
+            }
+        }
         h.write_u64(self.rng.fingerprint());
         h.finish()
     }
+}
+
+/// The random stream the weather's changes are decided by, apart from the
+/// battle's own so that weather leaves every other draw as it was.
+const WEATHER_STREAM: u64 = 11;
+
+/// The conditions modifiers test: the scenario's, and the weather's key and tags.
+fn conditions_in(scenario: &[String], era: &Era, weather: Option<WeatherId>) -> Vec<String> {
+    let mut all = scenario.to_vec();
+    if let Some(w) = weather.map(|w| era.weather(w)) {
+        all.push(w.key.clone());
+        all.extend(w.tags.iter().cloned());
+    }
+    all
 }

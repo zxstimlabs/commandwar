@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use warcomputer::MoraleState;
 
-use crate::data::{LinkId, SignalId};
+use crate::data::{LinkId, SignalId, WeatherId};
 use crate::world::{Gone, LeaderId, SideId, UnitId};
 
 /// Something worth telling the players about. Front-ends turn these into the
@@ -14,6 +14,10 @@ pub enum Event {
         side: SideId,
     },
     BattleStarted,
+    /// The weather turns. Everyone sees it.
+    WeatherChanged {
+        weather: WeatherId,
+    },
     /// An order went out; `eta` is its travel time in seconds. `by` is the
     /// commander who sent it, or `None` for the general; the same holds below.
     OrderSent {

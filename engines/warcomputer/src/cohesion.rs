@@ -4,6 +4,7 @@
 use cw_math::Fx;
 use serde::{Deserialize, Serialize};
 
+use crate::weather::WeatherDef;
 use crate::{CohesionRules, MoraleRules, discipline_factor};
 
 /// How formed and how fresh a unit is, each 0..1.
@@ -60,8 +61,17 @@ impl Cohesion {
     }
 
     /// Cohesion after `seconds` of `activity`. `floor` is the least disorder its
-    /// formation allows (a column is never in battle order).
-    pub fn update(&mut self, activity: Activity, floor: Fx, seconds: Fx, rules: &CohesionRules) {
+    /// formation allows (a column is never in battle order). The weather may
+    /// tire troops faster, and let them recover slower.
+    pub fn update(
+        &mut self,
+        activity: Activity,
+        floor: Fx,
+        seconds: Fx,
+        weather: Option<&WeatherDef>,
+        rules: &CohesionRules,
+    ) {
+        let (tiring, recovery) = weather.map_or((Fx::ONE, Fx::ONE), |w| (w.fatigue, w.recovery));
         let per_min = |rate: Fx| rate * seconds / 60;
         let floor = match activity {
             Activity::Marching | Activity::Running => floor.max(rules.marching_disorder),
@@ -70,11 +80,11 @@ impl Cohesion {
         self.disorder =
             if self.disorder > floor { (self.disorder - per_min(rules.reorder_per_min)).max(floor) } else { floor };
         let tiring = match activity {
-            Activity::Resting => -rules.rest_per_min,
+            Activity::Resting => -rules.rest_per_min * recovery,
             Activity::Standing => Fx::ZERO,
-            Activity::Marching => rules.march_fatigue_per_min,
-            Activity::Running => rules.run_fatigue_per_min,
-            Activity::Fighting => rules.fight_fatigue_per_min,
+            Activity::Marching => rules.march_fatigue_per_min * tiring,
+            Activity::Running => rules.run_fatigue_per_min * tiring,
+            Activity::Fighting => rules.fight_fatigue_per_min * tiring,
         };
         self.fatigue = (self.fatigue + per_min(tiring)).clamp01();
     }
@@ -112,7 +122,7 @@ mod tests {
     fn nothing_changes_by_default() {
         let r = CohesionRules::default();
         let mut c = Cohesion::default();
-        c.update(Activity::Running, Fx::ZERO, Fx::from_int(600), &r);
+        c.update(Activity::Running, Fx::ZERO, Fx::from_int(600), None, &r);
         c.re_form(&r);
         assert_eq!(c, Cohesion::default());
         let tired = Cohesion { disorder: Fx::ONE, fatigue: Fx::ONE };
@@ -126,15 +136,15 @@ mod tests {
     fn marching_disorders_and_standing_restores() {
         let r = rules();
         let mut c = Cohesion::default();
-        c.update(Activity::Marching, Fx::ZERO, Fx::ONE, &r);
+        c.update(Activity::Marching, Fx::ZERO, Fx::ONE, None, &r);
         assert_eq!(c.disorder, r.marching_disorder);
         assert!(c.fire_factor(&r) < Fx::ONE);
-        c.update(Activity::Resting, Fx::ZERO, Fx::from_int(30), &r);
+        c.update(Activity::Resting, Fx::ZERO, Fx::from_int(30), None, &r);
         assert_eq!(c.disorder, r.marching_disorder - r.reorder_per_min / 2);
-        c.update(Activity::Resting, Fx::ZERO, Fx::from_int(600), &r);
+        c.update(Activity::Resting, Fx::ZERO, Fx::from_int(600), None, &r);
         assert_eq!(c.disorder, Fx::ZERO);
         // A column never gets below its own disorder.
-        c.update(Activity::Resting, Fx::ratio(4, 10), Fx::from_int(600), &r);
+        c.update(Activity::Resting, Fx::ratio(4, 10), Fx::from_int(600), None, &r);
         assert_eq!(c.disorder, Fx::ratio(4, 10));
         c.re_form(&r);
         assert_eq!(c.disorder, r.forming_disorder);
@@ -144,12 +154,12 @@ mod tests {
     fn running_and_fighting_tire() {
         let r = rules();
         let mut c = Cohesion::default();
-        c.update(Activity::Running, Fx::ZERO, Fx::from_int(60), &r);
+        c.update(Activity::Running, Fx::ZERO, Fx::from_int(60), None, &r);
         assert_eq!(c.fatigue, r.run_fatigue_per_min);
-        c.update(Activity::Fighting, Fx::ZERO, Fx::from_int(6000), &r);
+        c.update(Activity::Fighting, Fx::ZERO, Fx::from_int(6000), None, &r);
         assert_eq!(c.fatigue, Fx::ONE);
         assert!(c.speed_factor(&r) < Fx::ONE && c.melee_factor(&r) < Fx::ONE);
-        c.update(Activity::Resting, Fx::ZERO, Fx::from_int(60), &r);
+        c.update(Activity::Resting, Fx::ZERO, Fx::from_int(60), None, &r);
         assert_eq!(c.fatigue, Fx::ONE - r.rest_per_min);
     }
 

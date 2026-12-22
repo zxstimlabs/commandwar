@@ -51,7 +51,7 @@ in which it gets there.
 | **Report** | What a block or commander tells its superior about itself and what it sees. Reports travel over links. |
 | **Picture** | Everything one side knows, built from reports and direct observation. Never the truth. |
 | **Tick** | One second of battle time. |
-| **Trigger** | A rule a War Pack writes as data that reacts to something happening in the battle, such as a block routing. |
+| **Reaction** | A rule a War Pack writes as data that reacts to something happening in the battle, such as a block routing. |
 | **Hook** | Code a War Pack carries for rules that data can't express. It runs sandboxed and deterministic. |
 | **War Pack** | A folder of content: rules, block types, maps, scenarios, art. |
 
@@ -146,8 +146,9 @@ Everything an era names comes from War Packs:
   routing). War Packs set the thresholds between them and how well a block fights
   in each.
 - **Links** and **observers** (section 7).
-- **Weather kinds**, each with how far one can see in it, how fast it soaks the
-  ground, how it tires troops, and tags for modifiers (section 5.4).
+- **Weather kinds** and **ground covers**, built from a few primitives: how far
+  one sees, what builds up on the ground and what it slows, how troops tire and
+  recover, interference on signals, and tags (section 5.4).
 - Every constant the rules use, with today's value as the default.
 
 ### 5.3 Modifiers
@@ -170,8 +171,8 @@ modifiers: {
   states, the kind of attack (fire, melee, charge, pursuit), the weapon, the
   aspect (front, flank, rear), the terrain under either side, range, whether the
   target was surprised, the battle's conditions (the weather now and its tags,
-  and any the scenario names) and how wet the ground is (`min_ground`,
-  `max_ground`).
+  and any the scenario names) and what lies on the ground (`ground`,
+  `ground_below`).
 - **Effects** multiply named quantities: lethality, melee power, charge impact,
   morale shock, speed, sight, concealment, and others as rules need them.
 - Modifiers are keyed by name, so a later pack can change or neutralise one.
@@ -180,21 +181,37 @@ modifiers: {
 
 ### 5.4 Weather
 
-A War Pack defines the kinds of weather its era knows. A scenario says what the
-weather is when the battle starts, how wet the ground is, and how it may change.
+WarSim knows no particular weather. A War Pack builds each kind its era knows
+from a few primitives, so rain, a heat wave, snow, a storm or a dust storm are
+all data. A pack also names what builds up on the ground in some weather
+(ground covers, such as mud and snow) and how much each slows every kind of
+terrain. A scenario says what the weather is when the battle starts, what lies
+on the ground, and how the weather may change.
 
 ```ron
+ground: {
+    "mud":  (name: "Mud",  fades_per_hour: 0.08, courier: 0.4),
+    "snow": (name: "Snow", fades_per_hour: 0.02, courier: 0.5),
+}
 weather: {
-    "clear":      (name: "Clear"),
-    "rain":       (name: "Rain",       sight: 0.6, wetting: 0.4,               tags: ["wet"]),
-    "heavy_rain": (name: "Heavy rain", sight: 0.4, wetting: 1.0, fatigue: 1.3, tags: ["wet"]),
-    "fog":        (name: "Fog",        sight_limit: 200,                       tags: ["fog"]),
+    "clear":     (name: "Clear"),
+    "rain":      (name: "Rain", sight: 0.6, builds: { "mud": 0.4 }, fatigue: 1.1, tags: ["wet"]),
+    "storm":     (name: "Thunderstorm", sight: 0.35, builds: { "mud": 0.9 }, fatigue: 1.3, recovery: 0.8,
+                  interference: 0.3, tags: ["wet", "wind"]),
+    "fog":       (name: "Fog", sight_limit: 150, tags: ["murk"]),
+    "blizzard":  (name: "Blizzard", sight_limit: 100, builds: { "snow": 0.8 }, fatigue: 1.8, recovery: 0.5,
+                  tags: ["cold", "wind"]),
+    "heat_wave": (name: "Heat wave", builds: { "mud": -0.3 }, fatigue: 1.7, recovery: 0.6, tags: ["hot"]),
+}
+terrain: {
+    "open": (name: "Open ground", move_mult: 1.0, slows: { "mud": 0.5, "snow": 0.5 }),
+    "road": (name: "Road", move_mult: 1.2, slows: { "mud": 0.1, "snow": 0.3 }),
 }
 
 // In a scenario:
 weather: (
     start: "fog",
-    ground: 0.7,  // the night's rain
+    ground: { "mud": 0.7 },  // the night's rain
     changes: [
         (after: 60, to: "clear"),                           // the fog lifts an hour in
         (after: 180, within: 60, to: "rain", chance: 0.4),  // perhaps rain in the afternoon
@@ -202,35 +219,44 @@ weather: (
 ),
 ```
 
-- **Sight.** Every sight range, of blocks, commanders and the general, is
-  multiplied by the weather's `sight`, and never reaches beyond its
-  `sight_limit`. Links that need line of sight (flags, lamps) reach no farther.
-- **Ground.** How wet the ground is, from 0 (dry) to 1 (waterlogged). Each hour
-  it rises by the weather's `wetting` and falls by the era's drying rate
-  (`weather.drying_per_hour`).
-- **Mud.** Each terrain kind says how much of a block's speed fully soaked ground
-  takes away there (`mud`): little on a road, much in a ploughed field. Marches,
-  charges and routs slow alike. Messengers lose `weather.courier_mud` of their
-  speed on fully soaked ground.
-- **Fatigue.** Troops marching, running or fighting tire `fatigue` times as fast.
+The primitives of a weather kind:
+
+| Primitive | What it does |
+| --- | --- |
+| `sight` | Multiplies every sight range: blocks', commanders' and the general's |
+| `sight_limit` | No one sees farther, in metres. Links that need line of sight (flags, lamps) reach no farther either |
+| `builds` | How much of each ground cover builds up each hour it lasts. Negative clears it: a heat wave bakes the mud, a frost freezes it hard |
+| `fatigue` | Troops marching, running or fighting tire this many times as fast |
+| `recovery` | Troops resting recover this many times as fast |
+| `interference` | 0..1: interference on instant links (radio in a thunderstorm), as enemy jamming would |
+| `tags` | Words modifiers and reactions test: `wet`, `cold`, `wind`, `hot` |
+
+- **Ground covers** lie 0..1 thick. Each fades by `fades_per_hour` whatever the
+  weather (mud dries, snow melts), and builds up as the weather says.
+- **Slowing.** A terrain kind's `slows` says how much of a block's speed each
+  cover takes away there where it lies thickest: little on a road, much in a
+  ploughed field. Marches, charges and routs slow alike. A cover's `courier`
+  does the same for messengers.
 - **Changes** happen `after` so many minutes of battle. One with a `chance` may
   not happen at all; one with `within` comes at some time inside that many
   minutes. The seed decides both when the battle loads, so a replay has the same
   weather. Players see the weather when it comes, not what is still to come; a
   briefing may say what is likely.
-- **Modifiers.** The weather's key and tags join the battle's conditions, so a
-  pack can write rain on powder, cavalry floundering in mud, or round shot
-  burying itself in soft ground:
+- **Modifiers.** The weather's key and tags join the battle's conditions, and
+  `ground` and `ground_below` test what lies on the ground, so a pack can write
+  rain on powder, cavalry floundering in mud, or round shot burying itself in
+  soft ground:
 
   ```ron
   "rain_on_powder": (when: (attack: Fire, weapon: ["musket", "rifle"], conditions: "wet"), lethality: 0.6),
-  "mud_on_round_shot": (when: (weapon: "cannon", min_ground: 0.5), lethality: 0.7),
-  "charging_in_mud": (when: (attack: Charge, min_ground: 0.5), impact: 0.7),
+  "round_shot_in_mud": (when: (weapon: "cannon", ground: { "mud": 0.5 }), lethality: 0.6),
+  "charging_in_snow": (when: (attack: Charge, ground: { "snow": 0.4 }), impact: 0.7),
   ```
 
-- Hosts read the weather now: its kind and how wet the ground is. A
+- Hosts read the weather now: its kind and what lies on the ground. A
   `WeatherChanged` event tells every side when it turns.
-- Not yet: daylight and the time of day, wind, smoke, heat and cold.
+- Not yet: daylight and the time of day, wind direction, smoke, and weather that
+  differs across the field.
 
 ### 5.5 Rules a War Pack adds
 
@@ -239,20 +265,20 @@ costs more to write, to check and for WarBrain to understand. A rule belongs in
 the lowest layer that can express it.
 
 1. **Data:** numbers and the open vocabulary (section 5.2).
-2. **Modifiers and triggers:** rules written as data. WarBrain and the advisor
+2. **Modifiers and reactions:** rules written as data. WarBrain and the advisor
    can read them, so they can play to them and explain them.
 3. **Hooks:** code, for what data can't express.
 
-The first sets of trigger events and hook points are kept small on purpose.
+The first sets of reaction events and hook points are kept small on purpose.
 More come as pack authors show what they need.
 
-#### Triggers
+#### Reactions
 
-Modifiers change a calculation while their conditions hold. A trigger reacts,
+Modifiers change a calculation while their conditions hold. A reaction reacts,
 once, to something that happens:
 
 ```ron
-triggers: {
+reactions: {
     // "La Garde recule!": the Guard falling back shakes the whole army.
     "the_guard_recoils": (on: Routs, subject: "guard",
                           effects: [(to: Friends, within: 3000, morale: -0.25)]),
@@ -274,8 +300,8 @@ triggers: {
   `Friends` or `Enemies`, or all `Blocks`, narrowed by `tags` and by distance
   from the subject (`within`, centre to centre). Each adds to a block's
   `morale`, `disorder` or `fatigue`, each held within 0..1.
-- Triggers fire in key order, after everything else in the tick that caused
-  them, and their effects never set off further triggers in the same tick.
+- Reactions fire in key order, after everything else in the tick that caused
+  them, and their effects never set off further reactions in the same tick.
 - Keyed by name, so a later pack can change or remove one, as with modifiers.
 
 #### Hooks
@@ -284,20 +310,20 @@ A pack may carry a WebAssembly module for rules beyond data. The engine runs it
 in an interpreter compiled into WarSim, so the web, the desktop build and any
 other front-end run it identically.
 
-- **Hook points** in the first set: when a trigger event happens (`on_event`),
-  and once a minute of battle time (`on_minute`).
+- **Hook points** in the first set: when a reaction's event happens
+  (`on_event`), and once a minute of battle time (`on_minute`).
 - **What a hook sees:** a read-only view of the battle through calls the engine
   provides: each block's side, tags, position, men, morale, disorder, fatigue and
   state, the weather, the ground and the time.
-- **What a hook does:** it returns effects in the trigger vocabulary. It never
-  changes the battle itself, so the engine keeps its own rules whole.
+- **What a hook does:** it returns effects in the reactions' vocabulary. It
+  never changes the battle itself, so the engine keeps its own rules whole.
 - **State:** a hook may keep a few bytes of its own between calls. They are
   part of the battle: in the checksum, saves and replays.
 - **Determinism:** modules that use floating point are refused when the pack
   loads; numbers go as fixed point. Each call has a budget of work. A hook that
   runs out is switched off for the rest of the battle, the same on every
   machine, and the battle goes on.
-- **Order:** hooks run after triggers, in pack order (dependencies first).
+- **Order:** hooks run after reactions, in pack order (dependencies first).
 - **Truth:** hooks see the truth, so what they decide reaches players only
   through the battle itself, never directly.
 
@@ -316,7 +342,7 @@ outcomes itself: it measures the situation and asks WarComputer.
 - Messages in transit: orders, directives and reports on their links.
 - Each side's picture.
 - Fieldworks, the battle's conditions, pending reinforcements, objectives.
-- The weather now, how wet the ground is, and the weather still to come.
+- The weather now, what lies on the ground, and the weather still to come.
 - The state hooks keep.
 - The phase, the tick and the random generator.
 
@@ -351,7 +377,7 @@ The speed never changes the outcome.
 
 ### 6.5 One tick
 
-1. The weather changes if a change is due; the ground soaks or dries.
+1. The weather changes if a change is due; ground covers build up or fade.
 2. Deliver messages that have arrived: orders, directives, reports, signals.
 3. Move generals and commanders.
 4. Observe: who sees what.
@@ -364,7 +390,7 @@ The speed never changes the outcome.
 10. Update morale, cohesion and fatigue; routs spread.
 11. Blocks and commanders send the reports that are due.
 12. Update each side's picture from direct observation and arrived reports.
-13. Fire the triggers and hooks the tick's events set off.
+13. Fire the reactions and hooks the tick's events set off.
 14. Check reinforcements and the end of the battle.
 
 ### 6.6 Blocks and scale
@@ -661,9 +687,9 @@ packs/waterloo/
   rules.ron             WarComputer rules and modifiers
   blocks.ron            block types, weapons, formations
   terrain.ron
-  weather.ron           weather kinds
+  weather.ron           weather kinds and ground covers
   links.ron
-  triggers.ron          triggers
+  reactions.ron         reactions
   hooks.wasm            hooks, if the pack has any
   doctrine.ron          doctrine, layout templates, commanders
   scenarios/
@@ -760,7 +786,7 @@ Every step keeps the build and tests green, and lands in its own commits.
    art from War Packs.
 8. Reinforcements, objectives and victory conditions.
 9. A Waterloo War Pack, written with no engine changes.
-10. Weather (section 5.4), then triggers, then hooks (section 5.5).
+10. Weather (section 5.4), then reactions, then hooks (section 5.5).
 
 ### 11.3 Waterloo as the test
 

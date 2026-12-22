@@ -9,6 +9,7 @@ use warcomputer::intel::blur;
 use warcomputer::modifiers::Attack;
 use warcomputer::movement::{climb_factor, gives_up_pursuit, rout_speed};
 use warcomputer::outcome::{army_holds, points_winner, shattered};
+use warcomputer::weather::build_up;
 use warcomputer::{
     Aspect, ChargeInput, Combatant, FireInput, MoraleState, RecoveryInput, ShockInput, casualty_shock, charge_shock,
     direct_shock, morale_state, recover, resolve_fire, resolve_melee, resolve_pursuit, rout_contagion, split_hits,
@@ -96,6 +97,7 @@ impl World {
             return events;
         }
         self.tick += 1;
+        self.update_weather(&mut events);
         self.deliver_couriers(&mut events);
         self.fire_triggers(&mut events);
         self.move_generals();
@@ -295,7 +297,7 @@ impl World {
                 let conceal = self.era.terrain(self.map.terrain_at(target.pos)).conceal;
                 let mut seen = false;
                 // The general and the commanders.
-                let range = command.general_sight * conceal;
+                let range = self.sight(command.general_sight * conceal);
                 let mut best_holder: Option<(Fx, Post, Fx)> = None;
                 for &(post, pos) in &holders {
                     let d2 = pos.distance_sq(target.pos);
@@ -320,7 +322,7 @@ impl World {
                 let fighting = target.melee_with.filter(|m| self.units[m.index()].side == side.id);
                 let mut best = fighting.map(|m| (Fx::ZERO, Fx::ZERO, Fx::ONE, Fx::ONE, m.index()));
                 for &(pos, eye, sight, skill, observer) in &observers {
-                    let range = sight * conceal;
+                    let range = self.sight(sight * conceal);
                     let d2 = pos.distance_sq(target.pos);
                     if d2 > range * range {
                         continue;
@@ -387,7 +389,7 @@ impl World {
             let side = self.side_of(holder);
             let from = self.pos_of(holder);
             let sees = |pos: Vec2, eye: Fx| {
-                let sight = command.general_sight * self.era.terrain(self.map.terrain_at(pos)).conceal;
+                let sight = self.sight(command.general_sight * self.era.terrain(self.map.terrain_at(pos)).conceal);
                 live || (from.distance_sq(pos) <= sight * sight
                     && self.map.line_of_sight(from, command.general_eye, pos, eye))
             };
@@ -426,11 +428,11 @@ impl World {
     pub fn visible_cells(&self, side: SideId) -> Vec<u8> {
         let s = self.side(side);
         let command = &self.era.rules.command;
-        let mut observers = vec![(s.general, command.general_eye, command.general_sight)];
+        let mut observers = vec![(s.general, command.general_eye, self.sight(command.general_sight))];
         let live = self.phase != Phase::Battle;
         for u in self.units.iter().filter(|u| live && u.side == side && u.active()) {
             let t = self.era.unit_type(u.kind);
-            observers.push((u.pos, t.eye_height, t.sight));
+            observers.push((u.pos, t.eye_height, self.sight(t.sight)));
         }
         self.map.viewshed(&observers, TARGET_HEIGHT)
     }
@@ -771,10 +773,31 @@ impl World {
         }
     }
 
+    /// The weather turns when a change is due, and the ground covers build up or
+    /// fade.
+    fn update_weather(&mut self, events: &mut Vec<Event>) {
+        while let Some(&(at, to)) = self.weather_to_come.first()
+            && at <= self.tick
+        {
+            self.weather_to_come.remove(0);
+            if self.weather != Some(to) {
+                self.turn_weather(to);
+                events.push(Event::WeatherChanged { weather: to });
+            }
+        }
+        let era = self.era.clone();
+        let builds = self.weather.map(|w| &era.weather(w).builds_by_cover);
+        for (i, level) in self.ground.iter_mut().enumerate() {
+            let b = builds.map_or(Fx::ZERO, |b| b[i]);
+            *level = build_up(*level, b, era.ground[i].fades_per_hour, TICK_SECS);
+        }
+    }
+
     /// Where a unit marching at `speed` from `from` towards `to` gets this tick,
     /// slowed by the ground and by climbing.
     fn step_towards(&self, from: Vec2, to: Vec2, speed: Fx) -> Vec2 {
-        let ground = self.era.terrain(self.map.terrain_at(from)).move_mult;
+        let terrain = self.era.terrain(self.map.terrain_at(from));
+        let ground = terrain.move_mult * self.going(terrain);
         let base = speed * ground * TICK_SECS;
         let probe = from.move_towards(to, base);
         let run = from.distance(probe);
@@ -1119,7 +1142,9 @@ impl World {
 
     /// Disorder and fatigue after this tick's marching, running, fighting or rest.
     fn update_cohesion(&mut self, intents: &[Intent]) {
-        let rules = &self.era.rules;
+        let era = self.era.clone();
+        let weather = self.weather.map(|w| &era.weather(w).def);
+        let rules = &era.rules;
         let tick = self.tick;
         for (u, it) in self.units.iter_mut().zip(intents) {
             if !u.active() {
@@ -1139,7 +1164,7 @@ impl World {
                 Activity::Resting
             };
             let floor = u.formation.map_or(Fx::ZERO, |f| self.era.formation(f).disorder);
-            u.cohesion.update(activity, floor, TICK_SECS, &rules.cohesion);
+            u.cohesion.update(activity, floor, TICK_SECS, weather, &rules.cohesion);
         }
     }
 

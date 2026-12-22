@@ -1,0 +1,34 @@
+// Roman Republic: the weather a battle can be fought in, and what builds up on
+// the ground (engines/warcomputer/src/weather.rs). Each kind is a mix of a few
+// primitives: sight (×) and sight_limit (m); builds, per hour, of each ground
+// cover (negative clears it); fatigue and recovery (×); interference (0..1) on
+// instant signals; and tags for modifiers to test.
+//
+// Ground covers lie 0..1 thick. Terrain says how much each slows a block there
+// (terrain.ron, `slows`); `courier` is how much it slows messengers.
+(
+    ground: {
+        "mud":  (name: "Mud",  fades_per_hour: 0.08, courier: 0.4), // dries over a day
+        "snow": (name: "Snow", fades_per_hour: 0.02, courier: 0.5), // lies for days
+    },
+    weather: {
+        "clear":     (name: "Clear"),
+        "overcast":  (name: "Overcast",     sight: 0.9),
+        "drizzle":   (name: "Drizzle",      sight: 0.8, builds: { "mud": 0.15 }, tags: ["wet"]),
+        "rain":      (name: "Rain",         sight: 0.6, builds: { "mud": 0.4 }, fatigue: 1.1, tags: ["wet"]),
+        "storm":     (name: "Storm", sight: 0.35, builds: { "mud": 0.9 }, fatigue: 1.3, recovery: 0.8,
+                      tags: ["wet", "wind"]),
+        "mist":      (name: "Morning mist", sight_limit: 600, tags: ["murk"]),
+        "fog":       (name: "Fog",          sight_limit: 150, tags: ["murk"]),
+        "snow":      (name: "Snow",         sight: 0.5, builds: { "snow": 0.25 }, fatigue: 1.2, recovery: 0.8,
+                      tags: ["cold"]),
+        "blizzard":  (name: "Blizzard",     sight_limit: 100, builds: { "snow": 0.8 }, fatigue: 1.8, recovery: 0.5,
+                      tags: ["cold", "wind"]),
+        // Freezes the mud hard: the going is good again.
+        "frost":     (name: "Hard frost",   builds: { "mud": -0.5 }, fatigue: 1.1, recovery: 0.8, tags: ["cold"]),
+        // Bakes the mud, and men in mail drop on the march.
+        "heat_wave": (name: "Heat wave",    sight: 0.9, builds: { "mud": -0.3 }, fatigue: 1.7, recovery: 0.6,
+                      tags: ["hot"]),
+        "gale":      (name: "Gale",         sight: 0.9, fatigue: 1.2, tags: ["wind"]),
+    },
+)

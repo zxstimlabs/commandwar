@@ -198,6 +198,12 @@ impl Battle {
         serde_json::to_string(&self.game.world.phase).map_err(js_err)
     }
 
+    /// The weather now, a `WeatherNow` as JSON. Anyone can look at the sky; no
+    /// one knows what is still to come.
+    pub fn weather(&self) -> Result<String, JsError> {
+        serde_json::to_string(&self.game.world.weather_now()).map_err(js_err)
+    }
+
     /// One row of `unitFields()` per block of the viewer's, in `BattleInfo::units`
     /// order: as its general last heard or saw. `age` is how old that is in
     /// seconds; `by` the link its report came by, or −1 when the general saw it.
@@ -408,7 +414,10 @@ impl Battle {
         events
             .into_iter()
             .filter(|e| match e {
-                Event::SideReady { .. } | Event::BattleStarted | Event::BattleEnded { .. } => true,
+                Event::SideReady { .. }
+                | Event::BattleStarted
+                | Event::BattleEnded { .. }
+                | Event::WeatherChanged { .. } => true,
                 // His own messages, not his commanders'.
                 Event::OrderSent { side, by, .. }
                 | Event::OrderNotSent { side, by, .. }
