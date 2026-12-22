@@ -33,7 +33,7 @@ fn battle() -> World {
 fn order(w: &mut World, name: &str) -> Event {
     let unit = unit_named(w, name);
     let to = w.unit(unit).pos + Vec2::new(Fx::ZERO, Fx::from_int(-50));
-    w.apply(SideId(0), &Command::Order { unit, order: Order::Move { to } }).unwrap().remove(0)
+    w.apply(SideId(0), &Command::Order { unit, order: Order::move_to(to) }).unwrap().remove(0)
 }
 
 #[test]

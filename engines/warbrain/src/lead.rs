@@ -94,7 +94,7 @@ pub(crate) fn lead_blocks(
             let near_enemy = known.iter().any(|(_, e)| e.pos.distance(u.pos) < Fx::from_int(350));
             if near_enemy && !matches!(u.order, Order::Move { .. }) {
                 let back = u.pos + (view.at - u.pos).normalize_or_zero() * Fx::from_int(300);
-                cmds.push(order(u.id, Order::Move { to: keep(back) }));
+                cmds.push(order(u.id, Order::move_to(keep(back))));
             }
             continue;
         }
@@ -105,7 +105,7 @@ pub(crate) fn lead_blocks(
             if !matches!(u.order, Order::Move { .. }) && from_general > Fx::from_int(250) {
                 let step = Fx::from_int(400).min(from_general - Fx::from_int(150));
                 let back = u.pos + (view.at - u.pos).normalize_or_zero() * step;
-                cmds.push(order(u.id, Order::Move { to: keep(view.map.bounds().clamp(back)) }));
+                cmds.push(order(u.id, Order::move_to(keep(view.map.bounds().clamp(back)))));
             }
             continue;
         }
@@ -152,9 +152,9 @@ pub(crate) fn lead_blocks(
                     None => advance_point(view, u),
                 };
                 let goal = keep(goal);
-                let already = matches!(u.order, Order::Move { to } if to.distance(goal) < Fx::from_int(150));
+                let already = matches!(u.order, Order::Move { to, .. } if to.distance(goal) < Fx::from_int(150));
                 if !already && u.pos.distance(goal) > Fx::from_int(100) {
-                    cmds.push(order(u.id, Order::Move { to: goal }));
+                    cmds.push(order(u.id, Order::move_to(goal)));
                 }
             }
             _ => {}

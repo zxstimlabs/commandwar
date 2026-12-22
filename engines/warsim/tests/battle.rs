@@ -40,7 +40,7 @@ fn script_attacks(w: &mut World) {
         if let Some(e) = nearest {
             let order = match w.picture(u.side).contact_of(e.id) {
                 Some(target) => Order::Attack { target },
-                None => Order::Move { to: e.pos },
+                None => Order::move_to(e.pos),
             };
             cmds.push((u.side, Command::Order { unit: u.id, order }));
         }
@@ -110,12 +110,43 @@ fn deployment_rules() {
     assert_eq!(w.apply(BLUE, &steal), Err(CommandError::NotYourUnit));
     // Opening orders take effect immediately, with no courier.
     let to = Vec2::from_int(1100, 1900);
-    w.apply(BLUE, &Command::Order { unit: first, order: Order::Move { to } }).unwrap();
-    assert_eq!(w.unit(first).order, Order::Move { to });
+    w.apply(BLUE, &Command::Order { unit: first, order: Order::move_to(to) }).unwrap();
+    assert_eq!(w.unit(first).order, Order::move_to(to));
     assert!(w.couriers.is_empty());
     // Time does not pass until everyone is ready.
     assert!(w.step().is_empty());
     assert_eq!(w.tick, 0);
+}
+
+/// A move may say which way to face at the end: the block wheels to it once there,
+/// and only then holds.
+#[test]
+fn a_move_can_end_facing_a_given_way() {
+    let mut w = world(1);
+    let first = unit_named(&w, "1st Line");
+    let (pos, facing) = (w.unit(first).pos, w.unit(first).facing);
+    // Back 80 m, then face a quarter turn from where it started.
+    let to = pos - facing * Fx::from_int(80);
+    let side_on = Vec2::new(-facing.y, facing.x);
+    let nowhere = Order::Move { to, facing: Some(Vec2::ZERO) };
+    w.apply(BLUE, &Command::Order { unit: first, order: nowhere }).unwrap();
+    assert_eq!(w.unit(first).order, Order::move_to(to), "a facing of zero is no facing");
+    // It need not be a unit vector.
+    let order = Order::Move { to, facing: Some(side_on * Fx::from_int(3)) };
+    w.apply(BLUE, &Command::Order { unit: first, order }).unwrap();
+    start(&mut w);
+    let mut arrived = None;
+    while w.unit(first).order != Order::Hold && w.tick < 600 {
+        w.step();
+        if arrived.is_none() && w.unit(first).pos.distance(to) <= Fx::from_int(5) {
+            arrived = Some(w.tick);
+        }
+    }
+    let u = w.unit(first);
+    assert_eq!(u.order, Order::Hold, "still marching or wheeling at tick {}", w.tick);
+    assert!(u.pos.distance(to) <= Fx::from_int(5), "stopped at {:?}", u.pos);
+    assert!(u.facing.dot(side_on).to_f64() > 0.999, "faces {:?}, not {side_on:?}", u.facing);
+    assert!(w.tick > arrived.unwrap(), "it wheels after it arrives");
 }
 
 #[test]
@@ -124,7 +155,7 @@ fn orders_ride_with_couriers() {
     start(&mut w);
     let unit = unit_named(&w, "1st Hussars");
     let dist = w.side(BLUE).general.distance(w.unit(unit).pos).to_f64();
-    let order = Order::Move { to: Vec2::from_int(700, 2200) };
+    let order = Order::move_to(Vec2::from_int(700, 2200));
     let ev = w.apply(BLUE, &Command::Order { unit, order }).unwrap();
     let expected = (20.0 + dist / 6.0).ceil() as u32;
     assert_eq!(ev, vec![Event::OrderSent { side: BLUE, unit, eta: expected, link: warsim::LinkId(0), by: None }]);

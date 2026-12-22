@@ -66,7 +66,7 @@ fn marching_disorders_and_tires_and_rest_restores() {
     let line = unit_named(&w, "2nd Line");
     begin(&mut w);
     let to = w.unit(line).pos + Vec2::from_int(0, 400);
-    w.apply(BLUE, &Command::Order { unit: line, order: Order::Move { to } }).unwrap();
+    w.apply(BLUE, &Command::Order { unit: line, order: Order::move_to(to) }).unwrap();
     let mut worst = Fx::ZERO;
     for _ in 0..240 {
         w.step();

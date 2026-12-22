@@ -265,8 +265,10 @@ You (the general)
   place. A directive can carry limits ("no further than the brook") and a
   trigger: a time, a signal, or a condition such as "when the enemy reaches the
   farm".
-- **Orders** in the first set: hold, move, attack and change formation. A block's
-  capabilities add others, such as bombard an area, dig in or scout.
+- **Orders** in the first set: hold, move, attack and change formation. A move
+  may name the facing to take at the end: the block wheels to it there, then
+  holds. A block's capabilities add others, such as bombard an area, dig in or
+  scout.
 - **Signals** go out to every command within reach of their link at once, such as
   a trumpet call, flags, a flare or a radio net. Directives can wait for a signal.
 

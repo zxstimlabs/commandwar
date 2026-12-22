@@ -80,7 +80,7 @@ fn forming_takes_time_and_narrows_the_front() {
     // Order a march first, then a change to column: both ride by courier.
     let start = w.unit(line).pos;
     let goal = start + Vec2::from_int(0, -300);
-    w.apply(BLUE, &Command::Order { unit: line, order: Order::Move { to: goal } }).unwrap();
+    w.apply(BLUE, &Command::Order { unit: line, order: Order::move_to(goal) }).unwrap();
     let column = formation(&w, "column");
     let ev = w.apply(BLUE, &Command::Form { unit: line, formation: column }).unwrap();
     assert!(matches!(ev[..], [Event::OrderSent { .. }]));

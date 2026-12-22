@@ -117,16 +117,16 @@ fn a_direct_order_takes_a_block_from_its_commander() {
     let left = leader_named(&w, "Left wing");
     let first = unit_named(&w, "1st Line");
     let to = Vec2::from_int(1100, 2000);
-    let events = w.apply(BLUE, &Command::Order { unit: first, order: Order::Move { to } }).unwrap();
+    let events = w.apply(BLUE, &Command::Order { unit: first, order: Order::move_to(to) }).unwrap();
     assert!(matches!(events[..], [Event::OrderSent { by: None, .. }]));
     while w.pending_orders(first).next().is_some() {
         w.step();
     }
     assert_eq!(w.unit(first).leader, None, "the general has it now");
-    assert_eq!(w.unit(first).order, Order::Move { to });
+    assert_eq!(w.unit(first).order, Order::move_to(to));
 
     // Its old commander, not knowing, orders it about: the order is refused.
-    let back = Order::Move { to: Vec2::from_int(1100, 2500) };
+    let back = Order::move_to(Vec2::from_int(1100, 2500));
     let lost = Command::Order { unit: first, order: back };
     w.apply_as(Post::Leader(left), &lost).unwrap();
     let mut refused = false;
@@ -206,13 +206,13 @@ fn commanders_order_their_own_blocks_and_ride() {
     let guns = leader_named(&w, "Left guns");
     let battery = unit_named(&w, "A Battery");
     let to = Vec2::from_int(1900, 2100);
-    let events = w.apply_as(Post::Leader(guns), &Command::Order { unit: battery, order: Order::Move { to } }).unwrap();
+    let events = w.apply_as(Post::Leader(guns), &Command::Order { unit: battery, order: Order::move_to(to) }).unwrap();
     assert!(matches!(events[..], [Event::OrderSent { by: Some(g), .. }] if g == guns));
     w.apply_as(Post::Leader(guns), &Command::MoveGeneral { to: Vec2::from_int(1900, 2300) }).unwrap();
     for _ in 0..120 {
         w.step();
     }
-    assert_eq!(w.unit(battery).order, Order::Move { to });
+    assert_eq!(w.unit(battery).order, Order::move_to(to));
     assert_eq!(w.unit(battery).leader, Some(guns), "its own commander's order leaves it with him");
     assert!(w.leader(guns).pos.distance(Vec2::from_int(1900, 2300)) < Fx::from_int(5));
     // A commander directs only those below him.

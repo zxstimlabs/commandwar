@@ -5,4 +5,4 @@ import type { Vec2 } from "./Vec2";
 /**
  * What a unit is trying to do.
  */
-export type Order = { "kind": "Hold" } | { "kind": "Move", to: Vec2, } | { "kind": "Attack", target: ContactId, };
+export type Order = { "kind": "Hold" } | { "kind": "Move", to: Vec2, facing?: Vec2, } | { "kind": "Attack", target: ContactId, };

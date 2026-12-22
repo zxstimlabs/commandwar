@@ -68,6 +68,8 @@ const HALF_PI: Fx = Fx::from_raw(6_746_518_852);
 const OBLIQUE: Fx = Fx::from_raw(3_373_259_426);
 /// A march order counts as done within this distance of its goal.
 const ARRIVED: Fx = Fx::from_int(5);
+/// cos(1°): a unit wheeling to an ordered facing has reached it.
+const FACED: Fx = Fx::from_raw(4_294_313_152);
 
 impl World {
     /// Advances the battle by one tick (`TICK_SECS` of battle time). Does nothing
@@ -452,7 +454,17 @@ impl World {
             * self.effects(None, u.id, None, false).speed;
         match u.order {
             Order::Hold => Intent::stay(u.pos, self.auto_face(i)),
-            Order::Move { to } => {
+            Order::Move { to, facing } => {
+                if let Some(f) = facing
+                    && u.pos.distance_sq(to) <= ARRIVED * ARRIVED
+                {
+                    // There: wheel to the facing it was given.
+                    return if u.facing.dot(f) < FACED {
+                        Intent::busy(u.pos, Some(f))
+                    } else {
+                        Intent::stay(u.pos, None)
+                    };
+                }
                 if !u.state.will_advance() && self.toward_enemy(i, to) {
                     return Intent::stay(u.pos, self.auto_face(i));
                 }
@@ -859,9 +871,11 @@ impl World {
                 continue;
             }
             u.pos = bounds.clamp(it.dest);
-            // Arrived (or as close as it can get): stand fast.
-            if let Order::Move { to } = u.order
+            // Arrived (or as close as it can get) and facing the way it was told:
+            // stand fast.
+            if let Order::Move { to, facing } = u.order
                 && u.pos.distance_sq(to) <= ARRIVED * ARRIVED
+                && facing.is_none_or(|f| u.facing.dot(f) >= FACED)
             {
                 u.order = Order::Hold;
             }

@@ -15,14 +15,14 @@ use wasm_bindgen::prelude::*;
 
 const UNIT_FIELDS: &[&str] = &[
     "x", "y", "fx", "fy", "men", "morale", "state", "gone", "order", "ox", "oy", "target", "eta", "fire", "melee",
-    "elev", "routed", "ammo", "form", "disorder", "fatigue", "age", "by", "cmd",
+    "elev", "routed", "ammo", "form", "disorder", "fatigue", "age", "by", "cmd", "ofx", "ofy",
 ];
 const LEADER_FIELDS: &[&str] = &["x", "y", "age", "by", "task", "ax", "ay", "waiting", "pending", "eta"];
 const CONTACT_FIELDS: &[&str] = &[
     "id", "side", "x", "y", "fx", "fy", "err", "type", "conf", "lo", "hi", "state", "form", "age", "sight", "lost",
     "fire",
 ];
-const COURIER_FIELDS: &[&str] = &["x", "y", "unit", "leader", "order", "ox", "oy", "eta"];
+const COURIER_FIELDS: &[&str] = &["x", "y", "unit", "leader", "order", "ox", "oy", "eta", "ofx", "ofy"];
 
 /// Directive tasks as numbers, in the order of `Task`.
 const TASKS: [Task; 7] =
@@ -201,7 +201,8 @@ impl Battle {
     /// One row of `unitFields()` per block of the viewer's, in `BattleInfo::units`
     /// order: as its general last heard or saw. `age` is how old that is in
     /// seconds; `by` the link its report came by, or −1 when the general saw it.
-    /// Targets are the viewer's contact ids.
+    /// Targets are the viewer's contact ids. `ofx, ofy` is the facing a move order
+    /// ends in, or zeros.
     pub fn units(&self) -> Vec<f32> {
         let w = &self.game.world;
         let picture = w.picture(self.viewer);
@@ -209,9 +210,11 @@ impl Battle {
         let mut out = Vec::new();
         for u in w.units.iter().filter(|u| u.side == self.viewer) {
             let Some(e) = picture.own.get(&u.id) else { continue };
-            let (order, ox, oy, target) = match picture.order_of(e) {
+            let ordered = picture.order_of(e);
+            let [ofx, ofy] = end_facing(&ordered);
+            let (order, ox, oy, target) = match ordered {
                 Order::Hold => (0.0, e.pos.x.to_f32(), e.pos.y.to_f32(), -1.0),
-                Order::Move { to } => (1.0, to.x.to_f32(), to.y.to_f32(), -1.0),
+                Order::Move { to, .. } => (1.0, to.x.to_f32(), to.y.to_f32(), -1.0),
                 Order::Attack { target } => {
                     let t = picture.contact(target).map_or(e.pos, |c| c.pos);
                     (2.0, t.x.to_f32(), t.y.to_f32(), target.0 as f32)
@@ -253,6 +256,8 @@ impl Battle {
                 e.by.map_or(-1.0, |l| f32::from(l.0)),
                 // Its command, as an index into `BattleInfo::leaders`; −1 for the general's own.
                 e.leader.map_or(-1.0, |l| self.leader_slot(l)),
+                ofx,
+                ofy,
             ]);
         }
         out
@@ -348,8 +353,9 @@ impl Battle {
     /// each. `unit` is an index into `BattleInfo::units`, or −1; `leader` one into
     /// `BattleInfo::leaders`, or −1. `order` is 0 for hold (or a formation or a
     /// change of command), 1 move, 2 attack, 3 a directive and 4 a signal, with
-    /// its place at `ox, oy`. A messenger is drawn where it should be by now;
-    /// whether it is is anyone's guess.
+    /// its place at `ox, oy`; a move's facing at the end is `ofx, ofy`, or zeros.
+    /// A messenger is drawn where it should be by now; whether it is is anyone's
+    /// guess.
     pub fn couriers(&self) -> Vec<f32> {
         let w = &self.game.world;
         let own: Vec<UnitId> = w.units.iter().filter(|u| u.side == self.viewer).map(|u| u.id).collect();
@@ -359,11 +365,15 @@ impl Battle {
             let p = w.courier_pos(c);
             let dest = w.pos_of(c.to);
             let (order, o) = match &c.message {
-                Message::Order(Order::Move { to }) => (1.0, *to),
+                Message::Order(Order::Move { to, .. }) => (1.0, *to),
                 Message::Order(Order::Attack { target }) => (2.0, picture.contact(*target).map_or(dest, |t| t.pos)),
                 Message::Directive(d) => (3.0, d.at),
                 Message::Signal(_) => (4.0, dest),
                 _ => (0.0, dest),
+            };
+            let [ofx, ofy] = match &c.message {
+                Message::Order(o) => end_facing(o),
+                _ => [0.0, 0.0],
             };
             out.extend_from_slice(&[
                 p.x.to_f32(),
@@ -374,6 +384,8 @@ impl Battle {
                 o.x.to_f32(),
                 o.y.to_f32(),
                 c.arrives.saturating_sub(w.tick) as f32,
+                ofx,
+                ofy,
             ]);
         }
         out
@@ -461,9 +473,48 @@ impl Battle {
     }
 }
 
+/// The facing a move order ends in, or zeros.
+fn end_facing(order: &Order) -> [f32; 2] {
+    match order {
+        Order::Move { facing: Some(f), .. } => [f.x.to_f32(), f.y.to_f32()],
+        _ => [0.0, 0.0],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The web may leave a move's facing out, and gets none back when there is none.
+    #[test]
+    fn a_move_order_may_carry_a_facing() {
+        let read = |json: &str| match serde_json::from_str::<Command>(json).unwrap() {
+            Command::Order { order, .. } => order,
+            other => panic!("not an order: {other:?}"),
+        };
+        let to = cw_math::Vec2::from_int(10, 20);
+        let plain = read(r#"{"type":"Order","unit":0,"order":{"kind":"Move","to":{"x":10,"y":20}}}"#);
+        assert_eq!(plain, Order::move_to(to));
+        let faced =
+            read(r#"{"type":"Order","unit":0,"order":{"kind":"Move","to":{"x":10,"y":20},"facing":{"x":0,"y":-1}}}"#);
+        assert_eq!(faced, Order::Move { to, facing: Some(cw_math::Vec2::from_int(0, -1)) });
+        assert!(!serde_json::to_string(&plain).unwrap().contains("facing"));
+
+        // And the block's row shows the facing it was ordered to take.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packs");
+        let lib = Library::new(&cw_pack::read_dir(&root).unwrap()).unwrap();
+        let world = load_world(&lib, "zama", 7).unwrap();
+        let unit = world.units.iter().find(|u| u.side == SideId(0)).unwrap();
+        let (id, to) = (unit.id.0, unit.pos);
+        let game = Game::new(world, &[SideId(1)], 7);
+        let mut battle = Battle { game, viewer: SideId(0), charges: Vec::new() };
+        let order = Order::Move { to, facing: Some(cw_math::Vec2::from_int(0, 2)) };
+        let cmd = Command::Order { unit: UnitId(id), order };
+        battle.command(&serde_json::to_string(&cmd).unwrap()).unwrap();
+        let col = |name: &str| UNIT_FIELDS.iter().position(|f| *f == name).unwrap();
+        let row = battle.units();
+        assert_eq!([row[col("ofx")], row[col("ofy")]], [0.0, 1.0], "a unit vector, first block first");
+    }
 
     #[test]
     fn contact_links_are_visible_deduplicated_and_charges_are_consumed_once() {

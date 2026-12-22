@@ -49,7 +49,7 @@ fn own_blocks_are_known_as_last_reported() {
     let mut w = battle();
     let first = unit_named(&w, "1st Line");
     let to = Vec2::from_int(1100, 1900);
-    let events = w.apply(BLUE, &Command::Order { unit: first, order: Order::Move { to } }).unwrap();
+    let events = w.apply(BLUE, &Command::Order { unit: first, order: Order::move_to(to) }).unwrap();
     assert!(matches!(events[..], [Event::OrderSent { .. }]));
     assert!(w.picture(BLUE).awaiting(Post::Unit(first), w.tick));
 
@@ -63,7 +63,7 @@ fn own_blocks_are_known_as_last_reported() {
         }
         if events.contains(&Event::OrderAcknowledged { side: BLUE, unit: first, by: None }) {
             acked = true;
-            assert_eq!(w.picture(BLUE).order_of(entry), Order::Move { to }, "the report carries the order it is under");
+            assert_eq!(w.picture(BLUE).order_of(entry), Order::move_to(to), "the report carries the order it is under");
             assert!(entry.by.is_some(), "by messenger, not seen");
             assert!(!w.picture(BLUE).awaiting(Post::Unit(first), w.tick));
         }

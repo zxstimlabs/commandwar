@@ -72,11 +72,24 @@ pub enum Post {
 pub enum Order {
     /// Stand fast and fire at enemies in range.
     Hold,
-    /// March to a point, then hold.
-    Move { to: Vec2 },
+    /// March to a point, then hold. With a facing, the block wheels to face that
+    /// way once it gets there, and holds only then.
+    Move {
+        to: Vec2,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        facing: Option<Vec2>,
+    },
     /// Close with an enemy contact: shooters to their engage range, cavalry to
     /// contact. Out of sight, the block marches to where it was last seen.
     Attack { target: ContactId },
+}
+
+impl Order {
+    /// March to `to` and hold, facing whichever way it arrives.
+    pub fn move_to(to: Vec2) -> Order {
+        Order::Move { to, facing: None }
+    }
 }
 
 /// What a messenger carries along the chain of command.
@@ -682,7 +695,14 @@ impl World {
             h.write_u64(u.gone.map_or(0, |g| g as u64 + 1));
             match u.order {
                 Order::Hold => h.write_u64(0),
-                Order::Move { to } => h.write_vec2(to),
+                Order::Move { to, facing } => {
+                    h.write_vec2(to);
+                    // Only when given, so moves without one keep their checksums.
+                    if let Some(f) = facing {
+                        h.write_u64(1 << 41);
+                        h.write_vec2(f);
+                    }
+                }
                 Order::Attack { target } => h.write_u64(u64::from(target.0) | 1 << 40),
             }
             h.write_u64(u64::from(u.spotted_by));

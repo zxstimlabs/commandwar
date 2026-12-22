@@ -80,9 +80,9 @@ fn march(view: &Perception, blocks: &[&OwnUnit], middle: Vec2, to: Vec2, cmds: &
         if let Some(limit) = d.and_then(|d| d.limit) {
             slot = limit.keep(slot);
         }
-        let already = matches!(u.order, Order::Move { to } if to.distance(slot) < Fx::from_int(100));
+        let already = matches!(u.order, Order::Move { to, .. } if to.distance(slot) < Fx::from_int(100));
         if !already && u.pos.distance(slot) > Fx::from_int(100) {
-            cmds.push(order(u.id, Order::Move { to: slot }));
+            cmds.push(order(u.id, Order::move_to(slot)));
         }
     }
 }

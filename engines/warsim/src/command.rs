@@ -110,6 +110,7 @@ impl World {
             Command::Order { unit, order } => {
                 self.check_under(by, unit)?;
                 self.check_order(by, &order)?;
+                let order = unit_facing(order);
                 match self.phase {
                     Phase::Deployment => {
                         let u = &mut self.units[unit.index()];
@@ -305,7 +306,7 @@ impl World {
     fn check_order(&self, by: Post, order: &Order) -> Result<(), CommandError> {
         match *order {
             Order::Hold => Ok(()),
-            Order::Move { to } if self.map.in_bounds(to) => Ok(()),
+            Order::Move { to, .. } if self.map.in_bounds(to) => Ok(()),
             Order::Move { .. } => Err(CommandError::OffMap),
             Order::Attack { target } => match self.picture_of(by).unit_of(target) {
                 Some(t) if self.unit(t).active() => Ok(()),
@@ -412,4 +413,15 @@ impl World {
 
 fn whole(secs: Fx) -> u32 {
     secs.round_int().clamp(0, i64::from(u32::MAX / 4)) as u32
+}
+
+/// A move's facing as a unit vector, or none when it points nowhere, as with
+/// `Deploy`.
+fn unit_facing(order: Order) -> Order {
+    match order {
+        Order::Move { to, facing } => {
+            Order::Move { to, facing: facing.map(Vec2::normalize_or_zero).filter(|f| *f != Vec2::ZERO) }
+        }
+        other => other,
+    }
 }
