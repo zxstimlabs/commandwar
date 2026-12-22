@@ -181,7 +181,7 @@ outcomes itself: it measures the situation and asks WarComputer.
 - The map: heights, terrain, line of sight.
 - Sides, each with its general and its tree of commands and commanders.
 - Blocks: position, facing, formation, men and elements, morale, cohesion,
-  fatigue, ammunition, current order.
+  fatigue, ammunition, current order. Each stands on a footprint (section 6.6).
 - Messages in transit: orders, directives and reports on their links.
 - Each side's picture.
 - Fieldworks, the battle's conditions, pending reinforcements, objectives.
@@ -225,7 +225,7 @@ The speed never changes the outcome.
    cohesion.
 5. Resolve fire.
 6. Resolve charges, melee and pursuit.
-7. Move blocks.
+7. Move blocks. Blocks that overlap ease apart.
 8. Apply losses.
 9. Update morale, cohesion and fatigue; routs spread.
 10. Blocks and commanders send the reports that are due.
@@ -237,6 +237,26 @@ The speed never changes the outcome.
 Block size is the War Pack's choice. Rules count men and elements, so they scale
 with it. WarSim must handle several hundred blocks per battle, which needs a
 spatial index for anything that searches for nearby blocks.
+
+A block stands on a **footprint**: a rectangle of its formation's frontage and
+depth, centred on its position and turned to its facing. Hosts draw the same
+rectangle. Blocks meet edge to edge, not centre to centre:
+
+- **Spacing.** A marching block never steps into a friend, and closes with an
+  enemy only to half the hand-to-hand gap (`combat.melee_gap`). When something is
+  in its way it edges round it, on the side away from it, or closes up to it.
+- **Contact.** Two blocks within the hand-to-hand gap fight, and break off when
+  they are twice that apart. Charges start at `charge_distance` from the target's
+  footprint. A block locked hand to hand holds its facing: it can't wheel about
+  to meet a blow on its flank.
+- **Aspect.** Where a blow lands is judged from the nearest point of the target's
+  footprint, so everything in front of a wide line strikes its front, and the
+  flanks begin at its ends.
+- **Easing apart.** Blocks left overlapping, by a rout, a wheel or a change of
+  formation, ease apart a little each second; the one moving gives way to the one
+  standing still. Overlaps under a metre are let be.
+
+Fire ranges are still measured centre to centre.
 
 ### 6.7 Truth and pictures
 

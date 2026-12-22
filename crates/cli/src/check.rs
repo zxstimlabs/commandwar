@@ -3,7 +3,7 @@
 //! - Every problem at once, each with the file it is in. The engines and the
 //!   pack loader find them; this names the file.
 //! - Warnings for block types, weapons, formations and terrain that no scenario
-//!   uses.
+//!   uses, and for blocks of one side that overlap where a battle starts.
 //! - The art each scenario names: every image must be in its own pack's `art/`
 //!   folder or in that of the pack `art.table.assets_from` names, the pack's own
 //!   file first, as the web looks.
@@ -94,6 +94,7 @@ pub fn check(files: &BTreeMap<String, String>, art: &BTreeSet<String>, fight: bo
 
     unused(&mut out, &report, &packs, &loaded, &broken);
     check_art(&mut out, &report, &loaded, art);
+    overlapping(&mut out, &report, &loaded);
 
     if fight {
         for (b, content, _) in &loaded {
@@ -106,6 +107,27 @@ pub fn check(files: &BTreeMap<String, String>, art: &BTreeSet<String>, fight: bo
     out.sort();
     out.dedup();
     out
+}
+
+/// Warns about blocks of one side that overlap where the battle starts (by more
+/// than a metre, which the engine lets be). They ease apart once it begins, but
+/// that is surely not where the author meant them.
+fn overlapping(out: &mut Vec<Finding>, report: &Reporter, loaded: &[(BattleEntry, Content, World)]) {
+    for (b, content, w) in loaded {
+        let file = report.locate(content, "scenarios", Some(&b.id));
+        for (k, a) in w.units.iter().enumerate() {
+            for c in w.units[k + 1..].iter().filter(|c| c.side == a.side) {
+                let gap = w.footprint(a.id).gap(&w.footprint(c.id)).to_f64();
+                if gap < -1.0 {
+                    let message = format!(
+                        "scenarios.{}: {} and {} overlap by {:.0} m where the battle starts",
+                        b.id, a.name, c.name, -gap
+                    );
+                    out.push(Finding { level: Level::Warning, file: file.clone(), message });
+                }
+            }
+        }
+    }
 }
 
 /// Reports problems against the file they are in, each once.
@@ -350,10 +372,15 @@ mod tests {
         // The era is broken, so the scenario (and its art) can't be checked yet.
         assert!(!found.iter().any(|f| f.contains("gone.jpg")), "{found:#?}");
 
-        // With the era fixed, the art is checked, and a spare weapon no block
-        // carries is noticed.
+        // With the era fixed, the art is checked, a spare weapon no block
+        // carries is noticed, and so are two lines set down on top of each other.
         let musket = Library::load(&files).0.resolve("napoleonic").unwrap().entry_ron("weapons", "musket");
         files.insert("faulty/blocks.ron".into(), format!(r#"(weapons: {{ "spare_musket": {} }})"#, musket.unwrap()));
+        let crowded = files["faulty/battle.ron"].replace(
+            r#"(name: "2nd Line", command: "blue_left", type: "line_infantry", pos: (x: 1450, y: 2350)"#,
+            r#"(name: "2nd Line", command: "blue_left", type: "line_infantry", pos: (x: 1150, y: 2350)"#,
+        );
+        files.insert("faulty/battle.ron".into(), crowded);
         let findings = check(&files, &art_files(&root), false);
         let found = errors(&findings);
         for wanted in [
@@ -364,6 +391,13 @@ mod tests {
         }
         let warnings: Vec<String> =
             findings.iter().filter(|f| f.level == Level::Warning).map(ToString::to_string).collect();
-        assert_eq!(warnings, ["warning: faulty/blocks.ron: weapons.spare_musket: no scenario uses it"]);
+        assert_eq!(
+            warnings,
+            [
+                "warning: faulty/battle.ron: scenarios.faulty_ridge: 1st Line and 2nd Line overlap by 20 m where the \
+                 battle starts",
+                "warning: faulty/blocks.ron: weapons.spare_musket: no scenario uses it",
+            ]
+        );
     }
 }

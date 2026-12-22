@@ -94,10 +94,11 @@ pub struct CombatRules {
     /// Damage and shock multipliers for hits on a unit's flank or rear.
     pub flank_mult: Fx,
     pub rear_mult: Fx,
-    /// Centre-to-centre distance in metres at which two units are in contact.
-    pub melee_range: Fx,
-    /// Distance from its target at which a unit breaks into a charge, unless its
-    /// type says otherwise.
+    /// Gap in metres between two blocks' footprints (their formation's frontage
+    /// and depth, turned to their facing) within which they fight hand to hand.
+    pub melee_gap: Fx,
+    /// Gap from its target's footprint at which a unit breaks into a charge,
+    /// unless its type says otherwise.
     pub charge_distance: Fx,
     /// How far one span of fighting strays from the expected result: casualties
     /// land evenly between (1 − this) and (1 + this) times the expectation.
@@ -119,7 +120,7 @@ impl Default for CombatRules {
             melee_shock: Fx::ratio(15, 10),
             flank_mult: Fx::ratio(16, 10),
             rear_mult: Fx::ratio(22, 10),
-            melee_range: Fx::from_int(40),
+            melee_gap: Fx::from_int(5),
             charge_distance: Fx::from_int(150),
             randomness: Fx::HALF,
             melee_cover: Fx::HALF,

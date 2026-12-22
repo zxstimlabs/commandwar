@@ -23,6 +23,7 @@ mod command;
 pub mod data;
 mod directive;
 mod event;
+mod footprint;
 mod info;
 pub mod map;
 mod perception;
@@ -38,6 +39,7 @@ pub use data::{
 };
 pub use directive::{Directive, Limit, Task, Trigger};
 pub use event::{EndReason, Event};
+pub use footprint::Footprint;
 pub use info::{BattleInfo, FormationInfo, LeaderInfo, LinkInfo, MapInfo, SideInfo, SignalInfo, TypeInfo, UnitInfo};
 pub use map::Map;
 pub use perception::{KnownLeader, OwnUnit, Perception, SeenEnemy};

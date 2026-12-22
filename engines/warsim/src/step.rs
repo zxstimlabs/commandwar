@@ -17,8 +17,9 @@ use warcomputer::{
 
 use crate::directive::{Directive, Trigger};
 use crate::event::{EndReason, Event};
+use crate::footprint::Footprint;
 use crate::world::{
-    Gone, LeaderId, Message, Order, Phase, Post, SPOT_EVERY, SideId, TARGET_HEIGHT, TICK_SECS, UnitId, World,
+    Gone, LeaderId, Message, Order, Phase, Post, SPOT_EVERY, SideId, TARGET_HEIGHT, TICK_SECS, Unit, UnitId, World,
 };
 
 /// What a unit means to do this tick.
@@ -70,6 +71,16 @@ const OBLIQUE: Fx = Fx::from_raw(3_373_259_426);
 const ARRIVED: Fx = Fx::from_int(5);
 /// cos(1°): a unit wheeling to an ordered facing has reached it.
 const FACED: Fx = Fx::from_raw(4_294_313_152);
+/// A unit closing up to whatever is in its way takes no step shorter than this.
+const LEAST_STEP: Fx = Fx::ONE;
+/// How far a block eases away from another it overlaps each tick.
+const EASE_APART: Fx = Fx::from_int(2);
+/// Overlaps up to this are let be: easing them out would only set crowded
+/// blocks jostling.
+const SNUG: Fx = Fx::ONE;
+/// A step that brings a block less than this nearer another is never in the
+/// way: rounding and the slightest wheel would otherwise lock touching blocks.
+const NUDGE: Fx = Fx::ratio(1, 10);
 
 impl World {
     /// Advances the battle by one tick (`TICK_SECS` of battle time). Does nothing
@@ -91,6 +102,7 @@ impl World {
         self.resolve_fire(&intents, &mut hits);
         self.resolve_contact(&mut hits, &mut events);
         self.apply_moves(&intents, &mut events);
+        self.ease_apart();
         self.apply_hits(&hits);
         self.update_cohesion(&intents);
         self.update_morale(&mut events);
@@ -442,8 +454,10 @@ impl World {
         if u.state == MoraleState::Routing {
             return self.plan_rout(i);
         }
-        if let Some(m) = u.melee_with {
-            return Intent::stay(u.pos, Some(self.units[m.index()].pos - u.pos));
+        if u.melee_with.is_some() {
+            // Locked hand to hand: no wheeling about, which would swing its ends
+            // into or away from the enemy.
+            return Intent::stay(u.pos, None);
         }
         if self.tick < u.formed_at {
             // Taking up a new formation: it stands, and can't shoot.
@@ -482,22 +496,29 @@ impl World {
                 };
                 let tgt = &self.units[j];
                 let to_target = tgt.pos - u.pos;
-                let dist = to_target.length();
                 if !u.state.will_advance() {
                     return Intent::stay(u.pos, Some(to_target));
                 }
                 let engage = self.engage_range(i);
-                let stand_off = if engage > Fx::ZERO { engage } else { self.era.rules.combat.melee_range };
-                if dist <= stand_off {
+                if engage > Fx::ZERO {
+                    // Shooters stand off at their engage range, centre to centre.
+                    if to_target.length() <= engage {
+                        return Intent::stay(u.pos, Some(to_target));
+                    }
+                    let dest = tgt.pos - to_target.normalize_or_zero() * (engage - Fx::from_int(5));
+                    return self.plan_march(i, dest, t.speed * pace, Some(j));
+                }
+                // Hand to hand: close until the footprints all but touch.
+                let gap = self.gap(i, j);
+                if gap <= self.least_gap(i, j) {
                     return Intent::stay(u.pos, Some(to_target));
                 }
-                let charging = t.charge_speed.is_some() && engage.is_zero() && dist <= t.charge_distance();
+                let charging = t.charge_speed.is_some() && gap <= t.charge_distance();
                 let speed = match t.charge_speed {
                     Some(c) if charging => c,
                     _ => t.speed,
                 } * pace;
-                let dest = tgt.pos - to_target.normalize_or_zero() * (stand_off - Fx::from_int(5));
-                Intent { running: charging, ..self.plan_march(i, dest, speed, Some(j)) }
+                Intent { running: charging, ..self.plan_march(i, tgt.pos, speed, Some(j)) }
             }
         }
     }
@@ -535,8 +556,8 @@ impl World {
         Some(self.units[j].pos - u.pos)
     }
 
-    /// March towards `to`. `target` is the unit being attacked, which may be
-    /// approached; any other unit in the way halts the march.
+    /// March towards `to`, edging round whoever is in the way, or else closing up
+    /// to them. `target`, the unit being attacked, is closed with head on.
     fn plan_march(&self, i: usize, to: Vec2, speed: Fx, target: Option<usize>) -> Intent {
         let u = &self.units[i];
         let dir = (to - u.pos).normalize_or_zero();
@@ -547,36 +568,149 @@ impl World {
             // Wheel before stepping off.
             return Intent::busy(u.pos, Some(dir));
         }
-        // Straight on if the way is clear, else edge around whoever is in the way.
-        let dist = u.pos.distance(to);
-        for heading in [dir, rotate(dir, OBLIQUE), rotate(dir, -OBLIQUE)] {
-            let goal = if heading == dir { to } else { u.pos + heading * dist };
-            let dest = self.step_towards(u.pos, goal, speed);
-            if !self.blocked(i, dest, target) {
-                return Intent { dest, ..Intent::busy(u.pos, Some(dir)) };
+        let go = |dest: Vec2| Intent { dest, ..Intent::busy(u.pos, Some(dir)) };
+        // Straight on if the way is clear.
+        let straight = self.step_towards(u.pos, to, speed);
+        let Some(j) = self.in_the_way(i, straight) else { return go(straight) };
+        // Else edge round whoever is in the way on the side away from it,
+        // obliquely, then by a sidestep along it; only on that side, or a block
+        // hemmed in on both would dither between them. Its target it closes with.
+        if Some(j) != target {
+            let dist = u.pos.distance(to);
+            let away = if dir.cross(self.units[j].pos - u.pos) > Fx::ZERO { -Fx::ONE } else { Fx::ONE };
+            for angle in [OBLIQUE, HALF_PI] {
+                let heading = rotate(dir, angle * away);
+                let dest = self.step_towards(u.pos, u.pos + heading * dist, speed);
+                if self.in_the_way(i, dest).is_none() {
+                    return go(dest);
+                }
             }
+        }
+        // Close up as near as it may.
+        let room = self.room(i, straight);
+        if room >= LEAST_STEP {
+            return go(u.pos.move_towards(straight, room));
         }
         Intent::stay(u.pos, None)
     }
 
-    /// Whether stepping to `dest` would push unit `i` into another formed unit:
-    /// through a friend, or past an enemy's front rank. Routing troops ignore this.
-    fn blocked(&self, i: usize, dest: Vec2, target: Option<usize>) -> bool {
+    /// The signed gap between units `i` and `j`'s footprints.
+    fn gap(&self, i: usize, j: usize) -> Fx {
+        self.footprint(self.units[i].id).gap(&self.footprint(self.units[j].id))
+    }
+
+    /// Whether units `i` and `j` are within `limit` of each other, footprint to
+    /// footprint.
+    fn within(&self, i: usize, j: usize, limit: Fx) -> bool {
+        let (a, b) = (self.footprint(self.units[i].id), self.footprint(self.units[j].id));
+        let clear = a.reach() + b.reach() + limit;
+        a.center.distance_sq(b.center) <= clear * clear && a.gap(&b) <= limit
+    }
+
+    /// How near unit `i` may come to unit `j` on the march: friends never step
+    /// into each other, and an enemy may be closed to half the hand-to-hand gap.
+    fn least_gap(&self, i: usize, j: usize) -> Fx {
+        if self.units[i].side == self.units[j].side { Fx::ZERO } else { self.era.rules.combat.melee_gap / 2 }
+    }
+
+    /// The formed units that might stand in the way of unit `i` stepping to
+    /// `dest`, each with the gap between them now, their footprint and the least
+    /// gap `i` keeps from them. Left out: those too far off for the step to
+    /// matter, and routing troops.
+    fn obstacles(&self, i: usize, dest: Vec2) -> impl Iterator<Item = (usize, Fx, Footprint, Fx)> + '_ {
         let u = &self.units[i];
-        let width = self.frontage(u.id);
-        let melee_range = self.era.rules.combat.melee_range;
-        self.units.iter().enumerate().any(|(j, o)| {
-            if j == i || Some(j) == target || !o.fighting() {
-                return false;
+        let here = self.footprint(u.id);
+        let reach = here.reach() + u.pos.distance(dest);
+        (0..self.units.len()).filter_map(move |j| {
+            let o = &self.units[j];
+            if j == i || !o.fighting() {
+                return None;
             }
-            let min = if o.side == u.side {
-                ((width + self.frontage(o.id)) / 4).max(melee_range)
-            } else {
-                melee_range - Fx::from_int(5)
-            };
-            let after = dest.distance_sq(o.pos);
-            after < min * min && after < u.pos.distance_sq(o.pos)
+            let theirs = self.footprint(o.id);
+            let least = self.least_gap(i, j);
+            let clear = reach + theirs.reach() + least;
+            if o.pos.distance_sq(u.pos) > clear * clear {
+                return None;
+            }
+            Some((j, here.gap(&theirs), theirs, least))
         })
+    }
+
+    /// The first unit that stepping to `dest` brings unit `i` nearer than it may
+    /// come.
+    fn in_the_way(&self, i: usize, dest: Vec2) -> Option<usize> {
+        let there = self.footprint(self.units[i].id).at(dest);
+        self.obstacles(i, dest)
+            .find(|&(_, now, theirs, least)| {
+                let after = there.gap(&theirs);
+                after < least && after < now - NUDGE
+            })
+            .map(|(j, ..)| j)
+    }
+
+    /// How far unit `i` may step towards `dest` before it comes as near anyone as
+    /// it may: only half the room there is towards a unit on the move, which may
+    /// be closing too.
+    fn room(&self, i: usize, dest: Vec2) -> Fx {
+        let there = self.footprint(self.units[i].id).at(dest);
+        let mut room = self.units[i].pos.distance(dest);
+        for (j, now, theirs, least) in self.obstacles(i, dest) {
+            if there.gap(&theirs) < now {
+                let free = (now - least).max(Fx::ZERO);
+                room = room.min(if self.units[j].moving { free / 2 } else { free });
+            }
+        }
+        room
+    }
+
+    /// Formed blocks that overlap (a rout, a wheel or a change of formation left
+    /// them so) ease apart, each away from the other's centre by at most
+    /// `EASE_APART` a tick. Enemies in contact stay in contact.
+    fn ease_apart(&mut self) {
+        let n = self.units.len();
+        let mut push = vec![Vec2::ZERO; n];
+        let footprints: Vec<Footprint> = self.units.iter().map(|u| self.footprint(u.id)).collect();
+        for i in 0..n {
+            for j in i + 1..n {
+                let (a, b) = (&self.units[i], &self.units[j]);
+                if !a.fighting() || !b.fighting() {
+                    continue;
+                }
+                let (fa, fb) = (&footprints[i], &footprints[j]);
+                let clear = fa.reach() + fb.reach();
+                if a.pos.distance_sq(b.pos) > clear * clear {
+                    continue;
+                }
+                let overlap = -fa.gap(fb) - SNUG;
+                // The one on the move gives way to one standing still; between
+                // friends, one locked hand to hand never does.
+                let friends = a.side == b.side;
+                let gives_way = |x: &Unit, y: &Unit| (!friends || x.melee_with.is_none()) && (x.moving || !y.moving);
+                let (free_a, free_b) = (gives_way(a, b), gives_way(b, a));
+                if overlap <= Fx::ZERO || !(free_a || free_b) {
+                    continue;
+                }
+                let away = match (a.pos - b.pos).normalize_or_zero() {
+                    v if v == Vec2::ZERO => a.facing.perp(),
+                    v => v,
+                };
+                let share = if free_a && free_b { overlap / 2 } else { overlap };
+                let step = away * share.min(EASE_APART);
+                if free_a {
+                    push[i] += step;
+                }
+                if free_b {
+                    push[j] -= step;
+                }
+            }
+        }
+        let bounds = self.map.bounds();
+        for (u, p) in self.units.iter_mut().zip(push) {
+            if p != Vec2::ZERO {
+                let p = if p.length() > EASE_APART { p.normalize_or_zero() * EASE_APART } else { p };
+                u.pos = bounds.clamp(u.pos + p);
+            }
+        }
     }
 
     /// Where a unit marching at `speed` from `from` towards `to` gets this tick,
@@ -697,14 +831,14 @@ impl World {
     /// Charges, melee and pursuit.
     fn resolve_contact(&mut self, hits: &mut Vec<Hit>, events: &mut Vec<Event>) {
         let rules = self.era.rules.clone();
-        let melee_range = rules.combat.melee_range;
+        let melee_gap = rules.combat.melee_gap;
         let n = self.units.len();
 
         // Break off melees that no longer hold.
         for i in 0..n {
             if let Some(m) = self.units[i].melee_with {
                 let (u, o) = (&self.units[i], &self.units[m.index()]);
-                if !u.fighting() || !o.fighting() || u.pos.distance(o.pos) > melee_range * 3 / 2 {
+                if !u.fighting() || !o.fighting() || self.gap(i, m.index()) > melee_gap * 2 {
                     self.units[i].melee_with = None;
                 }
             }
@@ -719,7 +853,7 @@ impl World {
                 continue;
             }
             let e = &self.units[j];
-            if !e.active() || u.pos.distance(e.pos) > melee_range {
+            if !e.active() || !self.within(i, j, melee_gap) {
                 continue;
             }
             if e.state == MoraleState::Routing {
@@ -781,9 +915,7 @@ impl World {
             if !u.fighting() || u.melee_with.is_some() || self.engage_range(i) > Fx::ZERO {
                 continue;
             }
-            let reach = |j: usize| {
-                self.units[j].fighting() && u.pos.distance_sq(self.units[j].pos) <= melee_range * melee_range
-            };
+            let reach = |j: usize| self.units[j].fighting() && self.within(i, j, melee_gap);
             if let Some((j, _)) = self.nearest_enemy(i, reach) {
                 let (id, other) = (u.id, self.units[j].id);
                 self.units[i].melee_with = Some(other);

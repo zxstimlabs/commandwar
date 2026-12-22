@@ -8,6 +8,7 @@ use warcomputer::{Aspect, Losses, MoraleState, morale_cap};
 
 use crate::data::{Era, Formation, FormationId, LinkId, LoadError, Rect, Scenario, SignalId, UnitType, UnitTypeId};
 use crate::directive::Directive;
+use crate::footprint::Footprint;
 use crate::map::Map;
 use crate::picture::{ContactId, Observation, Picture, Report};
 
@@ -556,6 +557,12 @@ impl World {
         self.formation_of(unit).map_or(d, |f| d * f.depth)
     }
 
+    /// The ground the unit stands on.
+    pub fn footprint(&self, unit: UnitId) -> Footprint {
+        let u = self.unit(unit);
+        Footprint::new(u.pos, u.facing, self.frontage(unit), self.depth(unit))
+    }
+
     /// The unit's type's tags, then its formation's.
     pub fn tags(&self, unit: UnitId) -> impl Iterator<Item = &str> {
         let formation = self.formation_of(unit).into_iter().flat_map(|f| f.tags.iter().map(String::as_str));
@@ -568,8 +575,11 @@ impl World {
         if self.formation_of(unit).is_some_and(|f| f.all_round) {
             return Aspect::Front;
         }
+        // Seen from the nearest point of its footprint, so everything in front of
+        // a wide line is in front of it; from inside, from its centre.
         let u = self.unit(unit);
-        Aspect::of(u.pos, u.facing, from)
+        let at = self.footprint(unit).nearest(from);
+        Aspect::of(if at == from { u.pos } else { at }, u.facing, from)
     }
 
     /// `unit` as modifiers see it.
