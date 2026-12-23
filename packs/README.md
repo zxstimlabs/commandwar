@@ -194,6 +194,37 @@ light cavalry judge well, line infantry badly) and `rules.intel` sets how far
 observers misjudge, how fast an unconfirmed sighting's uncertainty grows and when
 it becomes a lost contact.
 
+`rules.intel.resolve` sets how clear a sighting must be to tell one block from
+its neighbours: the share of its sight an observer stands at, eased by skill.
+Within it, or while fighting a block, firing at it or under its fire, a block is
+a contact of its own, which can be attacked. Beyond it, blocks within
+`group_gap` metres of each other are one group: an area, a strength, the type
+most of it is taken for and a count of blocks that is always a range, as in
+"2 to 4 blocks". A group can't be attacked until someone comes close enough to
+tell its blocks apart; WarBrain is held to the same rule. The default, 1, tells
+every sighting apart.
+
+```ron
+intel: (resolve: 0.3, group_gap: 300),
+```
+
+A scenario gives each side `intel`: reports from before the battle, never the
+truth. Each names the enemy blocks it is about, which no player or WarBrain is
+told, and says where they are thought to be, give or take `error` metres at the
+start. `age` is how old it is in seconds; `by` is who it came from. `type` and
+`men` are what it says they are and how many, if it says. Each report is a group
+in the general's picture and his commanders' from deployment on. It ages from
+the start of the battle and gives way to what is seen. Players read each side's
+briefing as it was given all battle.
+
+```ron
+intel: [
+    (units: ["Elephants I", "Elephants II"], pos: (x: 1800, y: 900), error: 250,
+     age: 2400, by: "scouts", type: "elephants", men: (60, 120)),
+    (units: ["Numidian horse"], pos: (x: 600, y: 700), error: 600, by: "a deserter"),
+],
+```
+
 Your own army is in the fog too. The general sees for himself what is within his
 `rules.command.general_sight`; everything else, his own blocks included, he knows
 from reports. Blocks report every `rules.command.report_every` seconds, and sooner

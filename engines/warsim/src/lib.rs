@@ -36,20 +36,21 @@ mod world;
 
 pub use command::{Command, CommandError};
 pub use data::{
-    Era, EraDef, Formation, FormationId, GroundCover, Jammer, Link, LinkId, LoadError, Problem, Rect, Scenario, Signal,
-    SignalId, Terrain, TerrainId, UnitType, UnitTypeId, Weather, WeatherChangeDef, WeatherId, WeatherPlanDef,
+    Era, EraDef, Formation, FormationId, GroundCover, Jammer, Link, LinkId, LoadError, Problem, Rect, ReportDef,
+    Scenario, Signal, SignalId, Terrain, TerrainId, UnitType, UnitTypeId, Weather, WeatherChangeDef, WeatherId,
+    WeatherPlanDef,
 };
 pub use directive::{Directive, Limit, Task, Trigger};
 pub use event::{EndReason, Event};
 pub use footprint::Footprint;
 pub use hooks::{Hook, HookState};
 pub use info::{
-    BattleInfo, FormationInfo, GroundInfo, LeaderInfo, LinkInfo, MapInfo, SideInfo, SignalInfo, TypeInfo, UnitInfo,
-    WeatherInfo, WeatherNow,
+    BattleInfo, BriefingInfo, FormationInfo, GroundInfo, LeaderInfo, LinkInfo, MapInfo, SideInfo, SignalInfo, TypeInfo,
+    UnitInfo, WeatherInfo, WeatherNow,
 };
 pub use map::Map;
 pub use perception::{KnownLeader, OwnUnit, Perception, SeenEnemy};
-pub use picture::{Contact, ContactId, LeaderEntry, Observation, OwnEntry, Picture, Report};
+pub use picture::{Briefing, Contact, ContactId, LeaderEntry, Observation, OwnEntry, Picture, Report, Source};
 pub use warcomputer::{Losses, MoraleState};
 pub use world::{
     Courier, Gone, Leader, LeaderId, Message, Order, Phase, Post, Side, SideId, TICK_SECS, Unit, UnitId, World,

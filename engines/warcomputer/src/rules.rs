@@ -343,6 +343,15 @@ pub struct IntelRules {
     pub lost_after: Fx,
     /// The general's skill as an observer, 0..1. Block types have `scouting`.
     pub general_skill: Fx,
+    /// How clear a sighting must be to tell one block from its neighbours: the
+    /// most `blur` it may have (see `intel`). 1, the default, tells every
+    /// sighting apart. At 0.3 an unskilled observer tells blocks apart within
+    /// three tenths of its sight, a scout further. Fainter sightings see only a
+    /// group, which can't be attacked until someone tells its blocks apart.
+    pub resolve: Fx,
+    /// Blocks not told apart that stand within this many metres of each other
+    /// are seen as one group.
+    pub group_gap: Fx,
 }
 
 impl Default for IntelRules {
@@ -354,6 +363,8 @@ impl Default for IntelRules {
             drift: Fx::HALF,
             lost_after: Fx::from_int(600),
             general_skill: Fx::ratio(6, 10),
+            resolve: Fx::ONE,
+            group_gap: Fx::from_int(300),
         }
     }
 }

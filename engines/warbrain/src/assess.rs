@@ -21,6 +21,9 @@ pub struct Sized {
     pub formation: Option<FormationId>,
     /// Its missiles are spent (own units only; the enemy's supply is unknown).
     pub out_of_ammo: bool,
+    /// An enemy group not yet told apart into blocks: not to be attacked, and
+    /// `men` is the whole group's.
+    pub group: bool,
 }
 
 fn party<'a>(view: &Perception<'a>, u: &Sized) -> Party<'a> {

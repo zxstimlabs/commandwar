@@ -577,6 +577,10 @@ impl Era {
                 })
                 .collect()
         };
+        let intel = &rules.intel;
+        if intel.resolve < Fx::ZERO || intel.resolve > Fx::ONE || intel.group_gap < Fx::ZERO {
+            problems.add("rules", "intel", "resolve must be in 0..1 and group_gap can't be negative");
+        }
         let mut general_links = resolve_links(&mut problems, "rules", "command.links", &rules.command.links);
         if general_links.is_empty() {
             general_links = (0..links.len()).map(|i| LinkId(i as u8)).collect();
@@ -900,6 +904,37 @@ pub struct SideDef {
     #[serde(default)]
     pub commands: Vec<CommandDef>,
     pub units: Vec<UnitDef>,
+    /// What this side's general knows of the enemy before the battle: reports,
+    /// never the truth. Each is a group in his picture and his commanders'.
+    #[serde(default)]
+    pub intel: Vec<ReportDef>,
+}
+
+/// A report in a side's briefing about some enemy blocks: where they are
+/// thought to be and, if it says, what they are and how many men.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportDef {
+    /// The enemy blocks it is about, by name. The report says where they are,
+    /// never which blocks they are: it reads as a group, however many.
+    pub units: Vec<String>,
+    /// Where they are thought to be, give or take `error` metres at the start
+    /// of the battle.
+    pub pos: Vec2,
+    pub error: Fx,
+    /// How old the report is when the battle begins, in seconds.
+    #[serde(default)]
+    pub age: u32,
+    /// Who it came from, for players to read: "scouts", "a deserter".
+    #[serde(default)]
+    pub by: String,
+    /// The block type they are taken for, if not what they are.
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    /// How many men it says, low to high. Left out, a block of the type
+    /// they are taken for is guessed at its usual strength, loosely.
+    #[serde(default)]
+    pub men: Option<(u32, u32)>,
 }
 
 /// A battle, from the `scenarios` section.
@@ -924,6 +959,22 @@ pub struct ScenarioDef {
     /// weather changes. Fair and dry when left out.
     #[serde(default)]
     pub weather: WeatherPlanDef,
+}
+
+impl ScenarioDef {
+    /// The one enemy block of `side`'s called `name`: its army, and its place
+    /// in that army's list.
+    pub(crate) fn enemy_named(&self, side: &SideDef, name: &str) -> Result<(usize, usize), String> {
+        let mut found = self.sides.iter().enumerate().flat_map(|(s, sd)| {
+            sd.units.iter().enumerate().filter(|(_, u)| u.name == name).map(move |(i, _)| (s, i, sd))
+        });
+        match (found.next(), found.next()) {
+            (Some((_, _, sd)), None) if std::ptr::eq(sd, side) => Err(format!("{name} is one of its own blocks")),
+            (Some((s, i, _)), None) => Ok((s, i)),
+            (None, _) => Err(format!("no block is called {name}")),
+            (Some(_), Some(_)) => Err(format!("more than one block is called {name}")),
+        }
+    }
 }
 
 /// A scenario's weather.
@@ -1016,6 +1067,41 @@ impl Scenario {
                 }
                 if u.fatigue < Fx::ZERO || u.fatigue > Fx::ONE {
                     problem(format!("{} / {}: fatigue must be in 0..1", side.name, u.name));
+                }
+            }
+            let mut reported: Vec<&str> = Vec::new();
+            for (k, r) in side.intel.iter().enumerate() {
+                let report = format!("{} / intel {}", side.name, k + 1);
+                if r.units.is_empty() {
+                    problem(format!("{report}: name the enemy blocks it is about"));
+                }
+                let mut armies = Vec::new();
+                for name in &r.units {
+                    match def.enemy_named(side, name) {
+                        Ok((army, _)) => armies.push(army),
+                        Err(why) => problem(format!("{report}: {why}")),
+                    }
+                    if reported.contains(&name.as_str()) {
+                        problem(format!("{report}: {name} is in an earlier report"));
+                    }
+                    reported.push(name);
+                }
+                armies.sort_unstable();
+                armies.dedup();
+                if armies.len() > 1 {
+                    problem(format!("{report}: its blocks must all be of one army"));
+                }
+                if !on_map(r.pos) {
+                    problem(format!("{report}: off the map"));
+                }
+                if r.error < Fx::ZERO {
+                    problem(format!("{report}: error can't be negative"));
+                }
+                if let Some(k) = r.kind.as_deref().filter(|k| era.unit_type_id(k).is_none()) {
+                    problem(format!("{report}: unknown block type {k}"));
+                }
+                if r.men.is_some_and(|(low, high)| low > high) {
+                    problem(format!("{report}: men must run low to high"));
                 }
             }
         }

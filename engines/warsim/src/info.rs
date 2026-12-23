@@ -5,6 +5,7 @@
 use serde::Serialize;
 
 use crate::data::{FormationId, Rect, SignalId, WeatherId};
+use crate::picture::ContactId;
 use crate::world::{LeaderId, SideId, TICK_SECS, UnitId, World};
 
 #[derive(Clone, Debug, Serialize)]
@@ -40,6 +41,33 @@ pub struct BattleInfo {
     pub leaders: Vec<LeaderInfo>,
     /// The signals the War Packs define, indexed by `SignalId`.
     pub signals: Vec<SignalInfo>,
+    /// The viewer's briefing: the reports its general had of the enemy before
+    /// the battle, as they were given. They stay after their contacts end.
+    pub briefing: Vec<BriefingInfo>,
+}
+
+/// A report in the viewer's briefing. It names no enemy block, and never says
+/// what the report didn't.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct BriefingInfo {
+    /// The group it made in the viewer's picture, matching contact rows' `id`.
+    pub contact: ContactId,
+    /// Who it came from: "scouts", "a deserter".
+    pub by: String,
+    /// How old it was when the battle began, in seconds.
+    pub age: u32,
+    /// The type it gave, as an index into `types`.
+    #[serde(rename = "type")]
+    pub kind: u16,
+    pub x: f64,
+    pub y: f64,
+    /// Give or take this many metres.
+    pub error: f64,
+    /// How many men it said, low to high; none when it didn't say.
+    pub men: Option<[u32; 2]>,
+    /// How many blocks the group seemed to hold, low to high.
+    pub blocks: [u32; 2],
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -294,6 +322,22 @@ impl World {
                     key: s.key.clone(),
                     name: s.name.clone(),
                     link: s.link.0,
+                })
+                .collect(),
+            briefing: self
+                .side(viewer)
+                .briefing
+                .iter()
+                .map(|b| BriefingInfo {
+                    contact: b.contact,
+                    by: b.by.clone(),
+                    age: b.age,
+                    kind: b.kind.0,
+                    x: b.pos.x.to_f64(),
+                    y: b.pos.y.to_f64(),
+                    error: b.error.to_f64(),
+                    men: b.men.map(|(low, high)| [low, high]),
+                    blocks: [b.blocks.0, b.blocks.1],
                 })
                 .collect(),
         }

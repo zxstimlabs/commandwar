@@ -20,6 +20,7 @@ use warcomputer::{
 use crate::directive::{Directive, Trigger};
 use crate::event::{EndReason, Event};
 use crate::footprint::Footprint;
+use crate::picture::Source;
 use crate::world::{
     Gone, LeaderId, Message, Order, Phase, Post, SPOT_EVERY, SideId, TARGET_HEIGHT, TICK_SECS, Unit, UnitId, World,
 };
@@ -273,11 +274,9 @@ impl World {
                         Some(Trigger::Signal { signal }) => {
                             leader.heard.iter().any(|&(s, at)| s == signal && at >= *sent)
                         }
-                        Some(Trigger::EnemyNear { at, radius }) => leader
-                            .picture
-                            .contacts
-                            .iter()
-                            .any(|c| !c.lost_at(self.tick, self) && c.pos.distance_sq(at) <= radius * radius),
+                        Some(Trigger::EnemyNear { at, radius }) => leader.picture.contacts.iter().any(|c| {
+                            !c.ended && !c.lost_at(self.tick, self) && c.pos.distance_sq(at) <= radius * radius
+                        }),
                     }
                 })
                 .collect();
@@ -327,9 +326,9 @@ impl World {
         let command = &era.rules.command;
         let general_skill = era.rules.intel.general_skill;
         let live = self.phase != Phase::Battle;
-        // (holder, enemy block, distance, sight against it, skill): what the
-        // general and the commanders see themselves.
-        let mut seen_by_holders: Vec<(Post, usize, Fx, Fx, Fx)> = Vec::new();
+        // (holder, enemy block, distance, sight against it, skill, source): what
+        // the general and the commanders see themselves, or hear of in camp.
+        let mut seen_by_holders: Vec<(Post, usize, Fx, Fx, Fx, Source)> = Vec::new();
         // (side, enemy block, distance, sight, skill, observing block): each side's
         // best view from its blocks.
         let mut seen_by_blocks: Vec<(SideId, usize, Fx, Fx, Fx, usize)> = Vec::new();
@@ -371,7 +370,7 @@ impl World {
                             best_holder = Some((b, post, distance));
                         }
                     } else {
-                        seen_by_holders.push((post, j, distance, range, general_skill));
+                        seen_by_holders.push((post, j, distance, range, general_skill, Source::Seen));
                     }
                 }
                 // The blocks: the best view, checking line of sight only for a
@@ -399,7 +398,7 @@ impl World {
                         // Before the battle, everyone in the side's camp hears of it.
                         if best_holder.is_none_or(|(h, ..)| b < h) {
                             for &(post, _) in &holders {
-                                seen_by_holders.push((post, j, distance, range, skill));
+                                seen_by_holders.push((post, j, distance, range, skill, Source::Report));
                             }
                             best_holder = None;
                         }
@@ -407,9 +406,10 @@ impl World {
                         seen_by_blocks.push((side.id, j, distance, range, skill, observer));
                     }
                 }
-                if let Some((_, _, distance)) = best_holder {
+                if let Some((_, seer, distance)) = best_holder {
                     for &(post, _) in &holders {
-                        seen_by_holders.push((post, j, distance, range, general_skill));
+                        let source = if post == seer { Source::Seen } else { Source::Report };
+                        seen_by_holders.push((post, j, distance, range, general_skill, source));
                     }
                 }
                 if seen {
@@ -427,9 +427,9 @@ impl World {
         for (_, j, distance, range, skill, observer) in seen_by_blocks {
             self.units[observer].sighted.push((j as u32, distance, range, skill));
         }
-        for (holder, j, distance, range, skill) in seen_by_holders {
-            let o = self.observation(j, distance, range, skill);
-            self.observe(holder, &o);
+        for (holder, j, distance, range, skill, source) in seen_by_holders {
+            let o = self.observation(j, distance, range, skill, false);
+            self.observe(holder, &o, source);
             if let Post::Leader(l) = holder
                 && !live
             {

@@ -10,7 +10,7 @@ use warcomputer::weather::GroundNow;
 use crate::data::{Era, FormationId, Rect, UnitTypeId};
 use crate::directive::Directive;
 use crate::map::Map;
-use crate::picture::ContactId;
+use crate::picture::{ContactId, Source};
 use crate::world::{LeaderId, Order, Phase, Post, SideId, UnitId, World};
 
 /// One of the side's blocks, as last heard or seen.
@@ -40,10 +40,14 @@ pub struct OwnUnit {
     pub seen: u32,
 }
 
-/// An enemy contact as the side last saw it.
+/// An enemy contact as the side last saw it: one block, or a group not told
+/// apart.
 #[derive(Clone, Debug)]
 pub struct SeenEnemy {
     pub id: ContactId,
+    /// A group: how many blocks it seems to hold. `None` for one block, which
+    /// alone can be attacked.
+    pub blocks: Option<(u32, u32)>,
     /// The type it is taken for, and how sure the observer was.
     pub kind: UnitTypeId,
     pub confidence: Fx,
@@ -60,8 +64,15 @@ pub struct SeenEnemy {
     pub state: MoraleState,
     /// How it stands: plain to see.
     pub formation: Option<FormationId>,
-    /// The tick it was last seen.
+    /// The tick it was last seen, and how old that news already was when the
+    /// battle began (a briefing's age, in seconds).
     pub seen: u32,
+    pub before: u32,
+    /// Where its latest news came from, and the tick that reached the holder.
+    pub source: Source,
+    pub arrived: u32,
+    /// The group it was told apart from, or split away from.
+    pub from: Option<ContactId>,
     /// Seen this moment.
     pub in_sight: bool,
     /// Unconfirmed for so long it may be anywhere.
@@ -108,7 +119,8 @@ pub struct Perception<'a> {
     pub enemy_zones: Vec<Rect>,
     pub own: Vec<OwnUnit>,
     /// Every enemy contact the side has, lost ones included. Blocks that have
-    /// left the battle are gone from it: everyone sees an army melt away.
+    /// left the battle are gone from it: everyone sees an army melt away. Only
+    /// a single block can be attacked; a group must be told apart first.
     pub enemies: Vec<SeenEnemy>,
     /// The battle's conditions, the weather's among them, for modifiers. Anyone
     /// can look at the sky.
@@ -173,9 +185,10 @@ impl World {
         let enemies = picture
             .contacts
             .iter()
-            .filter(|c| self.unit(c.unit).active())
+            .filter(|c| !c.ended && c.units.iter().any(|&u| self.unit(u).active()))
             .map(|c| SeenEnemy {
                 id: c.id,
+                blocks: c.blocks,
                 kind: c.kind,
                 confidence: c.confidence,
                 pos: c.pos,
@@ -188,7 +201,11 @@ impl World {
                 state: c.state,
                 formation: c.formation,
                 seen: c.seen,
-                in_sight: self.unit(c.unit).seen_by(side),
+                before: c.before,
+                source: c.source,
+                arrived: c.arrived,
+                from: c.from,
+                in_sight: c.units.iter().any(|&u| self.unit(u).seen_by(side)),
                 lost: c.lost_at(self.tick, self),
             })
             .collect();

@@ -111,8 +111,9 @@ pub(crate) fn lead_blocks(
         }
 
         // Keep a valid attack going rather than dithering between targets.
-        // Infantry can't catch routing men, so it doesn't try.
-        let worth_chasing = |e: &Sized| my_role != Role::Foot || e.state != MoraleState::Routing;
+        // Infantry can't catch routing men, so it doesn't try. A group must be
+        // told apart before any of it can be attacked.
+        let worth_chasing = |e: &Sized| !e.group && (my_role != Role::Foot || e.state != MoraleState::Routing);
         if let Order::Attack { target } = u.order
             && known.iter().any(|(id, e)| *id == target && worth_chasing(e))
         {
@@ -176,6 +177,7 @@ pub(crate) fn sized_own(u: &OwnUnit) -> Sized {
         state: u.state,
         formation: u.formation,
         out_of_ammo: u.ammo.is_some_and(|a| a <= Fx::ZERO),
+        group: false,
     }
 }
 
@@ -189,6 +191,7 @@ fn sized_enemy(e: &SeenEnemy) -> Sized {
         state: e.state,
         formation: e.formation,
         out_of_ammo: false,
+        group: e.blocks.is_some(),
     }
 }
 

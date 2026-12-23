@@ -10,7 +10,7 @@ use warcomputer::links::{Transmission, transmit};
 
 use crate::data::LinkId;
 use crate::event::Event;
-use crate::picture::Report;
+use crate::picture::{Report, Source};
 use crate::world::{Courier, LeaderId, Message, Post, World};
 
 impl World {
@@ -30,11 +30,18 @@ impl World {
             if since < every && !(news && since >= gap) {
                 continue;
             }
+            // Fighting it, or under or giving its fire, tells it apart.
+            let engaged = |j: usize| {
+                let e = &self.units[j];
+                u.melee_with == Some(e.id) || u.fire_target == Some(e.id) || e.fire_target == Some(u.id)
+            };
             let sightings = u
                 .sighted
                 .iter()
                 .filter(|s| self.units[s.0 as usize].active())
-                .map(|&(j, distance, sight, skill)| self.observation(j as usize, distance, sight, skill))
+                .map(|&(j, distance, sight, skill)| {
+                    self.observation(j as usize, distance, sight, skill, engaged(j as usize))
+                })
                 .collect();
             let report =
                 Report { own: vec![(u.id, self.snapshot(u.id))], leaders: Vec::new(), sightings, ack: u.ack_due };
@@ -70,10 +77,20 @@ impl World {
                 .sighted
                 .iter()
                 .filter(|s| self.units[s.0 as usize].active())
-                .map(|&(j, distance, sight, skill)| self.observation(j as usize, distance, sight, skill))
+                .map(|&(j, distance, sight, skill)| self.observation(j as usize, distance, sight, skill, false))
                 .collect();
-            let passed: Vec<_> =
-                leader.passing_on.values().filter(|o| !sightings.iter().any(|s| s.unit == o.unit)).cloned().collect();
+            // What his blocks told him of enemies he doesn't see himself, and
+            // of those a block told apart when he can't.
+            let rules = &self.era.rules.intel;
+            let passed: Vec<_> = leader
+                .passing_on
+                .values()
+                .filter(|o| match sightings.iter().find(|s| s.unit == o.unit) {
+                    None => true,
+                    Some(own) => o.tells_apart(rules) && !own.tells_apart(rules),
+                })
+                .cloned()
+                .collect();
             sightings.extend(passed);
             let report = Report { own, leaders, sightings, ack: leader.ack_due };
             let leader = &mut self.leaders[l];
@@ -137,8 +154,11 @@ impl World {
             self.learn_leader(to, leader, entry);
         }
         for o in &sightings {
-            news |= self.picture_of(to).contact_of(o.unit).is_none();
-            self.observe(to, o);
+            // A block not seen before, or now told apart, is news.
+            let seen = self.picture_of(to).contact_of(o.unit).is_some();
+            let apart = self.picture_of(to).block_of(o.unit).is_some();
+            self.observe(to, o, Source::Report);
+            news |= !seen || (!apart && self.picture_of(to).block_of(o.unit).is_some());
         }
         if let Post::Leader(l) = to {
             let l = &mut self.leaders[l.index()];

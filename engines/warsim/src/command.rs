@@ -66,6 +66,8 @@ pub enum CommandError {
     NotUnderYou,
     /// No such signal, or no such commander.
     Unknown,
+    /// An attack on a group not yet told apart into blocks.
+    NotResolved,
 }
 
 impl fmt::Display for CommandError {
@@ -81,6 +83,7 @@ impl fmt::Display for CommandError {
             CommandError::UnknownFormation => "that unit can't take up that formation",
             CommandError::NotUnderYou => "only someone above it in the chain of command can do that",
             CommandError::Unknown => "no such signal or commander",
+            CommandError::NotResolved => "that is a group not yet told apart: close in to tell its blocks apart",
         })
     }
 }
@@ -311,6 +314,9 @@ impl World {
             Order::Move { .. } => Err(CommandError::OffMap),
             Order::Attack { target } => match self.picture_of(by).unit_of(target) {
                 Some(t) if self.unit(t).active() => Ok(()),
+                None if self.picture_of(by).contact(target).is_some_and(|c| c.is_group() && !c.ended) => {
+                    Err(CommandError::NotResolved)
+                }
                 _ => Err(CommandError::BadTarget),
             },
             Order::Guard { at, radius, .. } if self.map.in_bounds(at) && radius >= Fx::ZERO => Ok(()),

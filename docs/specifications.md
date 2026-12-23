@@ -525,6 +525,19 @@ Contact 7 (enemy)    around (1500, 1500) ±150 m · warband? · ~800 men (650 to
   activity, when it was seen, when the report arrived, and its source.
 - **Enemy contacts get their own ids.** The picture never reveals an enemy
   block's true id. Two sightings may be one block or two.
+- **Blocks are told apart only up close.** A sighting tells one block from its
+  neighbours when it is clear enough: near enough for the observer's skill
+  (`intel.resolve`), or while fighting it, firing at it or under its fire.
+  Fainter sightings of blocks within `intel.group_gap` of each other are one
+  group: an area, a strength range, the type most of it is taken for, and a
+  count of blocks that is always a range, so it never says for certain how many
+  blocks are there, even when there is one. A group can't be attacked. The engine
+  refuses the order, for WarBrain as for players. A block told apart stays
+  so until it is lost. A block told apart from a group names the group it came
+  from, and so does a group that splits off when its blocks part. A pack that
+  leaves `resolve` at 1 tells every sighting apart.
+- **Every contact says where its news came from:** the holder's own eyes, a
+  report, or the briefing; when it was seen, and when it reached the holder.
 - **Your own army is in the fog too.** You know where a block was, and how it
   was doing, when its last report left. A War Pack decides what blocks report
   and how often. A modern pack may give live positions of your own blocks over
@@ -581,6 +594,14 @@ The scenario gives each side:
     heavy infantry: many · cavalry: some · missile troops: few?
     unknown: anything behind the ridge
   ```
+  In the scenario, each side's `intel` lists reports. Each names the enemy
+  blocks it is about, which neither player nor WarBrain is told. It gives where
+  they are thought to be and how far that may be off at the start, how old it
+  is, and who it came from. It may say what type they are and how many men.
+  Each report is a group (section 7.4) in the general's picture and every
+  commander's from deployment on. It ages from the start of the battle and gives
+  way to what is seen. Front-ends get the briefing as it was given, kept all
+  battle.
 - **Starting positions:** in camp, in marching column, or already in battle order.
 
 ### 8.2 Preparation

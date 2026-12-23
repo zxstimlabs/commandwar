@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use cw_game::{Game, battles, load_world};
 use cw_pack::Library;
-use warsim::{Command, Event, Gone, LeaderId, Message, MoraleState, Order, Phase, Post, SideId, Task, UnitId};
+use warsim::{Command, Event, Gone, LeaderId, Message, MoraleState, Order, Phase, Post, SideId, Source, Task, UnitId};
 use wasm_bindgen::prelude::*;
 
 const UNIT_FIELDS: &[&str] = &[
@@ -20,7 +20,7 @@ const UNIT_FIELDS: &[&str] = &[
 const LEADER_FIELDS: &[&str] = &["x", "y", "age", "by", "task", "ax", "ay", "waiting", "pending", "eta"];
 const CONTACT_FIELDS: &[&str] = &[
     "id", "side", "x", "y", "fx", "fy", "err", "type", "conf", "lo", "hi", "state", "form", "age", "sight", "lost",
-    "fire",
+    "fire", "group", "blo", "bhi", "src", "arrived", "from",
 ];
 const COURIER_FIELDS: &[&str] = &["x", "y", "unit", "leader", "order", "ox", "oy", "eta", "ofx", "ofy", "guard"];
 
@@ -151,7 +151,7 @@ impl Battle {
         let picture = w.picture(self.viewer);
         let (own, enemy) = if w.unit(a).side == self.viewer { (a, b) } else { (b, a) };
         let entry = picture.own.get(&own)?;
-        let contact = picture.contact(picture.contact_of(enemy)?)?;
+        let contact = picture.contact(picture.block_of(enemy)?)?;
         if entry.by.is_some()
             || entry.gone.is_some()
             || entry.seen != contact.seen
@@ -272,21 +272,30 @@ impl Battle {
         out
     }
 
-    /// One row of `contactFields()` per enemy contact in the viewer's picture,
-    /// leaving out blocks that have left the battle (everyone sees an army melt
-    /// away). `fire` is the viewer's block it is seen firing at, as an index into
-    /// `BattleInfo::units`.
+    /// One row of `contactFields()` per enemy contact in the viewer's picture:
+    /// one block, or a group not told apart (`group` 1), which can't be
+    /// attacked and seems to hold `blo..=bhi` blocks. Blocks that have left the
+    /// battle are left out (everyone sees an army melt away). `age` is how old
+    /// its news is in seconds, a briefing's age before the battle included;
+    /// `src` where it came from: 0 the general saw it, 1 a report, 2 the
+    /// briefing; `arrived` the seconds since it reached the general, or −1 for
+    /// the briefing. `from` is the group it was told apart or split from, or
+    /// −1. `fire` is the viewer's block a single block is seen firing at, as an
+    /// index into `BattleInfo::units`.
     pub fn contacts(&self) -> Vec<f32> {
         let w = &self.game.world;
         let own: Vec<UnitId> = w.units.iter().filter(|u| u.side == self.viewer).map(|u| u.id).collect();
         let slot = |id: Option<UnitId>| id.and_then(|i| own.iter().position(|&o| o == i)).map_or(-1.0, |k| k as f32);
+        let picture = w.picture(self.viewer);
         let mut out = Vec::new();
-        for c in &w.picture(self.viewer).contacts {
-            let Some(truth) = w.picture(self.viewer).unit_of(c.id).map(|u| w.unit(u)) else { continue };
-            if !truth.active() {
-                continue;
-            }
-            let in_sight = truth.seen_by(self.viewer);
+        for c in picture.contacts.iter().filter(|c| !c.ended) {
+            let units = picture.units_of(c.id);
+            let Some(truth) = units.iter().map(|&u| w.unit(u)).find(|u| u.active()) else { continue };
+            let in_sight = units.iter().any(|&u| w.unit(u).seen_by(self.viewer));
+            let (group, low, high) = match c.blocks {
+                Some((low, high)) => (1.0, low as f32, high as f32),
+                None => (0.0, 1.0, 1.0),
+            };
             out.extend_from_slice(&[
                 c.id.0 as f32,
                 // Uniforms and flags tell whose it is.
@@ -302,10 +311,23 @@ impl Battle {
                 c.men_high as f32,
                 state_code(c.state),
                 c.formation.map_or(-1.0, |f| f32::from(f.0)),
-                w.tick.saturating_sub(c.seen) as f32,
+                c.age_at(w.tick) as f32,
                 if in_sight { 1.0 } else { 0.0 },
                 if c.lost_at(w.tick, w) { 1.0 } else { 0.0 },
-                if in_sight { slot(truth.fire_target) } else { -1.0 },
+                if in_sight && !c.is_group() { slot(truth.fire_target) } else { -1.0 },
+                group,
+                low,
+                high,
+                match c.source {
+                    Source::Seen => 0.0,
+                    Source::Report => 1.0,
+                    Source::Briefing => 2.0,
+                },
+                match c.source {
+                    Source::Briefing => -1.0,
+                    _ => w.tick.saturating_sub(c.arrived) as f32,
+                },
+                c.from.map_or(-1.0, |f| f.0 as f32),
             ]);
         }
         out

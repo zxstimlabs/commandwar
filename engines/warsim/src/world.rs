@@ -8,12 +8,13 @@ use warcomputer::weather::{GroundNow, WeatherDef, sight, slowed};
 use warcomputer::{Aspect, Losses, MoraleState, morale_cap};
 
 use crate::data::{
-    Era, Formation, FormationId, LinkId, LoadError, Rect, Scenario, SignalId, Terrain, UnitType, UnitTypeId, WeatherId,
+    Era, Formation, FormationId, LinkId, LoadError, Rect, ReportDef, Scenario, SignalId, Terrain, UnitType, UnitTypeId,
+    WeatherId,
 };
 use crate::directive::Directive;
 use crate::footprint::Footprint;
 use crate::map::Map;
-use crate::picture::{ContactId, Observation, Picture, Report};
+use crate::picture::{Briefing, ContactId, Observation, Picture, Report};
 
 /// Battle time per tick. The host decides how many ticks to run per real second.
 pub const TICK_SECS: Fx = Fx::ONE;
@@ -227,6 +228,9 @@ pub struct Side {
     pub ready: bool,
     /// The scenario's hint for how eagerly an AI should lead this army.
     pub aggression: Option<Fx>,
+    /// The reports its general had before the battle, as they were given.
+    #[serde(default)]
+    pub briefing: Vec<Briefing>,
 }
 
 /// A commander and his command: the blocks and lesser commands under him. (The
@@ -403,6 +407,27 @@ impl World {
         let mut map = scenario.map;
         map.obstruction = era.terrain.iter().map(|t| t.obstruction).collect();
         let def = scenario.def;
+        // Each side's briefing, with the blocks each report is about.
+        let first_unit: Vec<usize> = def
+            .sides
+            .iter()
+            .scan(0, |n, sd| {
+                let first = *n;
+                *n += sd.units.len();
+                Some(first)
+            })
+            .collect();
+        let briefings: Vec<Vec<(Vec<UnitId>, ReportDef)>> = def
+            .sides
+            .iter()
+            .map(|sd| {
+                let unit = |name: &String| {
+                    let (army, i) = def.enemy_named(sd, name).expect("validated by Scenario::compile");
+                    UnitId((first_unit[army] + i) as u32)
+                };
+                sd.intel.iter().map(|r| (r.units.iter().map(unit).collect(), r.clone())).collect()
+            })
+            .collect();
         let mut sides = Vec::new();
         let mut units = Vec::new();
         let mut leaders: Vec<Leader> = Vec::new();
@@ -440,6 +465,7 @@ impl World {
                 deploy_zone: sd.deploy_zone,
                 ready: false,
                 aggression: sd.aggression,
+                briefing: Vec::new(),
             });
             for ud in &sd.units {
                 let kind = era.unit_type_id(&ud.kind).expect("validated by Scenario::compile");
@@ -519,6 +545,9 @@ impl World {
             rng: Rng::new(seed, 0),
             intel_rng: Rng::new(seed, 7),
         };
+        for (s, reports) in briefings.into_iter().enumerate() {
+            world.brief(SideId(s as u8), reports);
+        }
         world.update_spotting();
         world
     }
