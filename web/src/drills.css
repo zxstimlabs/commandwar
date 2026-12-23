@@ -1,0 +1,44 @@
+.rts #side #troops:has(#drill-editor:not([hidden])) :is(#banners,#actions) {display:none}
+#drill-editor {
+  grid-column:2/-1; display:grid; grid-template-columns:1.2fr .85fr 1.2fr 1fr;
+  gap:6px 12px; align-items:center; align-content:center; min-width:0; padding:0 3px;
+}
+#drill-editor label {
+  display:grid; gap:3px; min-width:0; color:var(--accent); font:bold 11px var(--sans);
+  letter-spacing:.09em; text-transform:uppercase;
+}
+.rts #drill-editor :is(input,select) {
+  padding:5px 8px; min-width:0; width:100%; background:#170e08; color:var(--ink);
+  border:1px solid var(--line); border-radius:1px; font:15px var(--serif); color-scheme:dark;
+}
+.drill-actions,.drill-tools {display:flex;align-items:center;gap:6px}
+.drill-actions {grid-column:3/5;justify-content:end}
+.drill-tools {grid-column:1/3}
+#drill-editor .drill-tools label {display:flex; align-items:center;gap:6px;letter-spacing:0}
+#drill-editor #drill-radius {width:68px}
+.rts #drill-editor button {
+  border:1px solid #ab7e46; padding:6px 10px; font:bold 14px var(--serif);
+  background:linear-gradient(#503623,#221407); box-shadow:inset 0 1px #f8d98e3d,0 2px 4px #0008;
+}
+.rts #drill-editor :is(#drill-save,[aria-pressed=true]) {
+  background:linear-gradient(180deg,#ffffff20,#0006),var(--faction); border-color:#ffd586;
+}
+#drill-hint {grid-column:1/-1;color:var(--dim);font:italic 14px var(--serif)}
+#banners button[data-drill]:after {
+  content:attr(data-drill); position:absolute; top:3px; right:3px; background:#271b0d;
+  border:1px solid #c99b56; padding:2px 4px; color:#ffe2a4; font:bold 11px var(--serif)
+}
+@media (max-width:1100px) {
+  #drill-editor {gap:5px}
+  .rts #drill-editor button {font-size:12px; padding:5px}
+}
+@media (max-width:840px), (max-height:540px) {
+  .rts #side #troops:has(#drill-editor:not([hidden])) {display:block;overflow:auto}
+  .rts #troops:has(#drill-editor:not([hidden])) #portrait {display:none}
+  #drill-editor {height:auto;align-content:start}
+}
+@media (max-width:690px) {
+  #drill-editor {grid-template-columns:1.2fr 1fr}
+  .drill-tools,.drill-actions {grid-column:1/-1; justify-content:center}
+  #drill-hint {font-size:12px}
+}

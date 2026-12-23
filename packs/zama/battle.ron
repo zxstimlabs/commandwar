@@ -46,6 +46,14 @@
                     name: "Rome", color: "#a5241a", aggression: 0.63,
                     general: (x: 1350, y: 1460),
                     deploy_zone: (min: (x: 210, y: 930), max: (x: 2490, y: 1530)),
+                    intel: [
+                        (units: ["Elephants I", "Elephants II", "Elephants III", "Elephants IV"],
+                         pos: (x: 1350, y: 660), error: 710, age: 300, by: "Forward scouts", type: "elephants"),
+                        (units: ["Veterans I", "Veterans II", "Veterans III", "Veterans IV"],
+                         pos: (x: 1350, y: 230), error: 755, age: 1800, by: "Numidian scouts", type: "veterans"),
+                        (units: ["Tychaeus"], pos: (x: 2205, y: 690), error: 397, age: 540,
+                         by: "Masinissa", type: "numidians"),
+                    ],
                     commands: [
                         (key: "laelius", name: "Laelius", pos: (x: 500, y: 1305)),
                         (key: "masinissa", name: "Masinissa", pos: (x: 2200, y: 1445)),
@@ -76,6 +84,14 @@
                     name: "Carthage", color: "#155d73", aggression: 0.93,
                     general: (x: 1350, y: 190),
                     deploy_zone: (min: (x: 210, y: 120), max: (x: 2490, y: 720)),
+                    intel: [
+                        (units: ["Hastati I", "Hastati II", "Hastati III", "Hastati IV"],
+                         pos: (x: 1350, y: 1115), error: 735, age: 480, by: "Forward scouts", type: "hastati"),
+                        (units: ["Masinissa", "Numidians II", "Numidians III"],
+                         pos: (x: 2200, y: 1160), error: 326, age: 720, by: "Tychaeus", type: "numidians"),
+                        (units: ["Triarii I", "Triarii II", "Triarii III", "Triarii IV"],
+                         pos: (x: 1350, y: 1380), error: 730, age: 1500, by: "Punic horse", type: "triarii"),
+                    ],
                     commands: [
                         (key: "punic", name: "Punic horse", pos: (x: 500, y: 335)),
                         (key: "tychaeus", name: "Tychaeus", pos: (x: 2200, y: 335)),

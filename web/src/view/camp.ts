@@ -45,8 +45,9 @@ export class Camp {
   constructor(table: Table, private readonly map: { width: number; height: number }, texture: Texture, private readonly desk: TableSurface) {
     const art = table.art.camp!;
     this.wick = art.battle_wick;
-    this.paper = new Parchment(texture, map.width, map.height, this.soft);
-    this.ruler = new Ruler(art.compass);
+    this.far.visible = table.desk?.battle_flame !== false;
+    this.paper = new Parchment(texture, map.width, map.height, this.soft, table.desk?.weight);
+    this.ruler = new Ruler(art.compass, table.northAtBottom);
     this.farFlame = this.flame(this.far);
     this.lamp.visible = false;
     // Keep the flame, smoke and contact shadow in the same local space as the bronze.

@@ -106,6 +106,19 @@ Changes to portraits and captions have no combat effects.
   keys to cells in `troops`. Use `names` for short captions. `generals` and
   `leaders` follow side and command order. Reserve `unknown` for contacts
   whose identity is uncertain.
+- `north_at_bottom` lists a boolean for each side. Use `true` for a player
+  starting at the north edge. Enter all positions in the original map
+  coordinates. The web table turns the view and the orders together.
+- Optional `desks` entries override `planning`, `battle` and the dock colour
+  `trim` for each side. Use `()` for the default. Set `weight: "crescent"`
+  for the inlaid paperweights and `battle_flame: false` for a scene
+  without a lit wick.
+- `council.file` names a two-column, three-row sheet of landscape paintings.
+  Each list in `council.reports` belongs to one side. Each entry pairs a
+  zero-based `scene` with a short `title`, one-sentence `brief` and
+  optional reading in `detail`. Link an enemy report with `intel` as
+  described below. For terrain, give the card its own `source` and
+  an `area` with centre `x, y` and radii `rx, ry` in metres.
 - `markers.troops` maps troop keys to `box`, `wedge`, `round` or `chevron`.
   A match in `markers.forms` overrides the troop symbol by formation key.
   The default is `box`. All four fit the reported frontage and depth.
@@ -131,3 +144,71 @@ Changes to portraits and captions have no combat effects.
 - To start with a plain map and standard controls, depend on an era
   pack such as `roman` and supply a scenario using that era's block types.
   See the [War Pack reference](../README.md) for more sections.
+
+## Choosing what a general knows
+
+In `battle.ron`, put an `intel` list on each side. Each entry describes
+what **that general** heard about the opposing army. Use map coordinates
+even for a commander who views the table from the north. For example,
+Hannibal hears about mounted troops near a wood.
+
+```ron
+(units: ["Masinissa", "Numidians II", "Numidians III"],
+ pos: (x: 2200, y: 1160), error: 326, age: 720, by: "Tychaeus", type: "numidians"),
+```
+
+The simulation uses `units` to connect later sightings to the report.
+The general receives the reported type, location, error in metres, age
+in seconds, source and estimated strength. A report may be inaccurate.
+In `art.ron`, link a painting to this entry with `intel: 1` for the
+second entry in Hannibal’s list. Its `area: (rx: 235, ry: 326)` sets
+the proportions of the ink patch. The position and size come from the
+briefing. A terrain painting has no `intel` field.
+
+Tune resolution in the era’s `rules` in `blocks.ron`. Zama uses
+`intel: (resolve: 0.08, group_gap: 410, lost_after: 360)`.
+
+| Setting | Effect |
+| --- | --- |
+| `resolve` | Lower values require closer or more skilled observation to identify a formation. The default of 1 resolves every sighting. |
+| `group_gap` | Nearby unresolved blocks within this distance in metres can be reported together. |
+| `lost_after` | Unconfirmed contacts expire after this many seconds. Briefing expiry counts from battle start. |
+
+In `art.table.fog`, choose `deployment: "briefing"` to show only the
+opening accounts until fresh news arrives, or `"observed"` to show
+the camp’s observations. Map type tags to names in `labels`.
+`stale_after` controls when the ink fades. WarSim decides which contacts
+are lost, which groups split and which individual targets can be attacked.
+
+## Offering standing drills
+
+Set `drill_tags` on `art.table` to offer the editor in the Army panel.
+Zama uses `{ "mounted": "Horse", "elephant": "Elephants", "foot": "Infantry" }`.
+Use tags from the pack’s unit types. The editor also offers any enemy.
+The available responses come from the formations known to every selected
+block. A single destination is spread across the group using its current
+spacing. The worker turns both the line and the destination back into
+world coordinates for the northern general.
+
+WarSim evaluates each block’s own observations, executes a drill once
+and delivers news to the general. The unit card reads the last reported
+status. Reopening the editor shows a copy of the last instructions sent
+when the selection shares a drill.
+
+## Manual deployment and battle lines
+
+In `art.table`, set `manual_deployment: true` to start the human player’s
+formations in the Army tray. This needs the RTS console and its portraits.
+Keep the scenario’s unit positions and facings valid. The simulation needs
+them to load the scenario, and AI armies and spectator games use them.
+Command posts still come from the scenario. During manual placement a
+commander’s flag appears when troops under that command take the field or
+the player opens the commander’s orders. The general’s post can be dragged.
+
+In `blocks.ron`, use `rules: (movement: (keep_ranks: true))` to enable
+steadier approaches for both armies. The default is off. A formed attacker
+closes straight ahead if at least a quarter of the narrower projected
+front overlaps. Short corrections to a drawn line preserve its heading.
+An occupied waypoint makes a unit wait, and the front locks at first
+melee contact. The AI prefers infantry targets ahead when available.
+Cavalry can still maneuver independently and routing units flee freely.

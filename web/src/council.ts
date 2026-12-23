@@ -1,3 +1,8 @@
+import { Drills } from "./drills";
+import type { Drill } from "./generated/Drill";
+import { commonForms, drillStatus } from "./drill-plan";
+import { Reports } from "./reports";
+import type { BattleView } from "./view/battle";
 import type { TableArt } from "./battles";
 import type { BattleInfo } from "./generated/BattleInfo";
 import type { SideSummary } from "./protocol";
@@ -17,12 +22,14 @@ function meter(name: string, value: string, state: number, tone = "") {
   return `<span class="gauge ${tone}"><span>${name}</span><b>${value}</b><i style="--fill:${percent(state)}"></i></span>`;
 }
 
-type Pane = "troops" | "commands" | "brief" | "log" | "help" | "selection";
+type Pane = "reports" | "troops" | "commands" | "brief" | "log" | "help" | "selection";
 type Order = "march" | "attack";
 interface Controls {
   pick: (slots: number[], add: boolean) => void;
   general: () => void;
   hold: () => void;
+  drill: (slot: number, drill: Drill | null) => void;
+  lift: () => void;
   beforeOrder: () => void;
 }
 
@@ -37,7 +44,11 @@ export class Council {
   private readonly dispatch: HTMLElement;
   private lastSelection = "";
   private lastCard = "";
+  private readonly reports?: Reports;
+  private readonly reportTab: HTMLButtonElement;
+  private readonly briefTab: HTMLButtonElement;
   private page: Pane = "troops";
+  readonly drills?: Drills;
   target?: Order;
 
   constructor(
@@ -46,6 +57,7 @@ export class Council {
     private readonly viewer: number,
     private readonly table: TableArt,
     private readonly commanders: Commanders,
+    view: BattleView,
     controls: Controls,
     private readonly spectate: boolean,
   ) {
@@ -68,6 +80,13 @@ export class Council {
       if (page === "commands" && !info.leaders.length) tab.hidden = true;
     }
 
+    if (table.manual_deployment && !spectate) {
+      const term = document.createElement("dt");
+      term.textContent = "Deploy";
+      const instructions = document.createElement("dd");
+      instructions.textContent = "Pick an Army card, then click to place or drag to draw ranks. Click the card again for one unit. Lift returns troops to camp and clears their orders.";
+      el("help").querySelector("dl")!.prepend(term, instructions);
+    }
     const actions = el("actions");
     const calls = Array.from(el("calls").querySelectorAll("button"), (call, i) => {
       const shortcut = call.cloneNode(true) as HTMLButtonElement;
@@ -99,6 +118,17 @@ export class Council {
       const symbol = b.dataset.icon ?? b.id;
       b.innerHTML = insignia(symbol) + `<span>${esc(labels[b.id] ?? b.textContent ?? "")}</span>` + (key ? `<kbd>${key}</kbd>` : "");
     }
+    if (table.fog && !spectate) el("help").querySelectorAll<HTMLElement>(".intel-help").forEach(h => h.hidden = false);
+    if (table.drill_tags && !spectate) {
+      el("help").querySelectorAll<HTMLElement>(".drill-help").forEach(h => h.hidden = false);
+      this.drills = new Drills(view, table.drill_tags, controls.drill);
+      btn("drill").onclick = () => {
+        controls.beforeOrder();
+        this.aim();
+        this.drills?.open();
+      };
+    }
+    btn("lift").onclick = controls.lift;
     btn("muster").onclick = () => controls.pick(this.groups.flatMap(g => g.slots), false);
     btn("general").onclick = controls.general;
     btn("clear-order").onclick = () => controls.pick([], false);
@@ -123,10 +153,26 @@ export class Council {
       el("banners").append(b);
       this.groups.push({ button: b, slots });
     }
-    this.show("troops");
+    this.reportTab = this.tabs.find(t => t.dataset.pane === "reports")!;
+    this.briefTab = this.tabs.find(t => t.dataset.pane === "brief")!;
+    const entries = table.council?.reports[viewer];
+    if (entries?.length && !spectate) {
+      this.reports = new Reports(view, entries, viewer, () => this.show("troops"));
+      this.reportTab.hidden = false;
+      this.briefTab.hidden = true;
+    }
+    this.show(this.reports ? "reports" : "troops");
+  }
+
+  report(index: number) {
+    if (!this.reports || this.reportTab.hidden) return;
+    this.show("reports");
+    this.reports.select(index);
   }
 
   show(page: Pane) {
+    if (this.drills?.active) this.drills.close();
+    this.reports?.show(page === "reports");
     if (page !== "commands" && this.commanders.map.selected !== null) this.commanders.close();
     this.aim();
     this.page = page;
@@ -141,7 +187,7 @@ export class Council {
     el("app").classList.toggle("aiming", !!order);
   }
 
-  update(units: UnitTable, selected: Set<number>, general: boolean, details: SelectionDetail[], army: SideSummary, phase: string) {
+  update(units: UnitTable, selected: Set<number>, general: boolean, details: SelectionDetail[], army: SideSummary, phase: string, waiting?: ReadonlySet<number>) {
     const first = details[0];
     const current = general ? "general" : details.map(u => u.name).join("|");
     if (this.lastSelection !== current) {
@@ -149,16 +195,41 @@ export class Council {
       if (current || this.page === "selection") this.show("troops");
     }
     const deploying = phase === "Deployment";
+    if (this.reports && !deploying && !this.reportTab.hidden) {
+      this.reports.finish();
+      this.reportTab.hidden = true;
+      this.briefTab.hidden = false;
+      if (this.page === "reports") this.show("troops");
+    }
+    this.drills?.update(units, selected, deploying, phase === "Ended", details.some(d => d.sendingDrill));
     const ordering = selected.size > 0 || general;
-    const available = ordering
-      ? general ? ["march", "clear-order"] : ["march", "attack", "hold", ...(deploying ? ["left", "right"] : ["clear-order", "muster"]), "form"]
-      : deploying ? ["original", "compact", "muster", "general"] : ["muster", "general"];
+    const placing = waiting && [...selected].some(i => waiting.has(i));
+    if (waiting) {
+      const begin = btn("begin");
+      const label = waiting.size ? `Deploy troops · ${waiting.size}` : "Begin battle";
+      if (begin.textContent !== label) begin.textContent = label;
+      begin.title = waiting.size ? "Open Army to place all remaining formations" : "Enter";
+    }
+    let available = ["muster", "general"];
+    if (placing) available = ["form", "clear-order"];
+    else if (general) available = ["march", "clear-order"];
+    else if (ordering) {
+      available = ["march", "hold", "form"];
+      if (!deploying || this.table.fog?.deployment === "observed" || !this.table.fog) available.push("attack");
+      if (deploying) available.push("left", "right");
+      else available.push("clear-order", "muster");
+      if (waiting) available.push("lift");
+      if (this.drills && commonForms([...selected].map(i => this.info.units[i].formations)).length) {
+        available.push("drill");
+        if (!deploying) available = available.filter(id => id !== "muster");
+      }
+    } else if (deploying && !waiting) available.push("original", "compact");
     for (const b of this.actions) {
       b.hidden = b.id.startsWith("call-") ? ordering || el("signals").hidden
         : !available.includes(b.id) || (b.id === "compact" && !this.table.compact);
       b.disabled = (this.spectate || phase === "Ended") && !["clear-order", "muster"].includes(b.id);
     }
-    el("actions").classList.toggle("orders", selected.size > 0);
+    el("actions").classList.toggle("orders", selected.size > 0 && !placing);
     for (const { button, slots } of this.groups) {
       let count = 0, men = 0, start = 0;
       for (const i of slots) {
@@ -167,9 +238,18 @@ export class Council {
         count++;
         men += units.get(i, "men");
       }
+      if (this.drills) {
+        const ready = slots.filter(i => !units.get(i,"gone") && units.get(i,"drill") === 1).length;
+        const fired = slots.filter(i => units.get(i,"drill") === 2).length;
+        if (ready || fired) button.dataset.drill = ready ? `${ready} armed` : `${fired} fired`;
+        else delete button.dataset.drill;
+      }
       button.disabled = !count;
       const badge = button.children[1];
-      if (badge.textContent !== String(count)) badge.textContent = String(count);
+      const left = waiting ? slots.filter(i => waiting.has(i)).length : count;
+      const status = waiting && !left ? "✓" : String(left);
+      if (badge.textContent !== status) badge.textContent = status;
+      button.classList.toggle("placed", !!waiting && !left);
       button.setAttribute("aria-pressed", String(slots.some(i => selected.has(i))));
       button.style.setProperty("--fill", percent(men / start));
     }
@@ -182,6 +262,11 @@ export class Council {
     let sub = general ? "General selected" : "Commander in chief";
     let body = meter("Strength", number(army.men), army.share) +
       `<span class="details">${number(army.killed + army.wounded + army.captured)} lost · ${percent(army.share)} fighting</span>`;
+    if (waiting?.size && !general && !first) {
+      const total = this.info.units.length;
+      body = meter("Deployed", `${total - waiting.size} / ${total}`, 1 - waiting.size / total)
+        + `<span class="details">${waiting.size} ${waiting.size === 1 ? "formation" : "formations"} in camp</span>`;
+    }
     if (first?.own) {
       const group = details.length > 1;
       const shared = details.every(d => d.typeKey === first.typeKey);
@@ -195,6 +280,10 @@ export class Council {
       const form = details.every(d => d.formation === first.formation) ? first.formation : "Mixed formations";
       const extra = shared ? " · " + percent(first.armor) + " armour" : "";
       body += `<span class="details">${esc(form ?? "")}${extra}</span>`;
+      const active = details.filter(d => d.drill === 1).length, fired = details.filter(d => d.drill === 2).length;
+      if (active || fired) sub = group ? `${active} armed · ${fired} executed` : [sub, drillStatus(first.drill!)].filter(Boolean).join(" · ");
+      if (details.some(d => d.sendingDrill)) rank = "Drill en route";
+      if (placing) rank = "In camp";
       if (!group && first.order.startsWith("Attacking")) rank = "Attacking";
       if (!group && first.courier) rank = "ETA " + first.courier;
       if (!group && first.melee) rank = "In melee";
@@ -203,7 +292,7 @@ export class Council {
       cell = i.sure ? this.art.troops[first.typeKey] ?? this.art.unknown : this.art.unknown;
       title = i.sure ? first.type : "Unknown troops";
       rank = "Enemy";
-      sub = i.lost ? "Contact lost" : i.inSight ? "In sight" : "Last reported";
+      sub = i.lost ? "Contact lost" : i.source;
       const estimate = (n: number) => number(50 * Math.round(n / 50));
       const men = i.high - i.low < 50 ? "About " + estimate(first.men) : estimate(i.low) + "–" + estimate(i.high);
       body = `<strong>${men} men</strong><span class="details">${STATE_NAMES[first.state] ?? ""} · ${esc(first.terrain)}</span>`;
@@ -217,11 +306,14 @@ export class Council {
     const ribbon = this.portrait.querySelector("em")!;
     if (ribbon.textContent !== rank) ribbon.textContent = rank;
     const latest = el("log-list").firstElementChild?.lastChild?.textContent;
-    const prompt = this.target === "march" ? "Choose a destination · Esc to cancel" : this.target === "attack" ? "Choose an enemy · Esc to cancel"
+    const prompt = this.drills?.active ? "Standing drill · Esc to cancel" : this.target === "march" ? "Choose a destination · Esc to cancel" : this.target === "attack" ? "Choose an identified enemy · Esc to cancel"
+      : this.page === "reports" && this.table.fog?.deployment === "briefing" ? "Select an ink mark or a painting to read the report"
       : this.page === "selection" ? "Click Army to return to orders"
       : this.page === "commands" ? el(this.commanders.map.selected === null ? "command-news" : "report").textContent
       : this.page !== "troops" ? ""
       : details.length === 1 && first?.pressure ? first.pressure
+      : placing ? "Click to place · Drag to draw ranks · Esc to cancel"
+      : waiting?.size && !ordering ? "Choose an army card · Click again for one formation"
       : selected.size ? (deploying ? "Right-drag to deploy · Right-click to order" : "Right-drag a line · Right-click to order")
       : deploying ? (ordering ? "Right-click to give opening orders" : "Select troops or draw a plan") : latest;
     if (this.dispatch.textContent !== prompt) this.dispatch.title = this.dispatch.textContent = prompt ?? "";

@@ -8,14 +8,38 @@ To design your own battle, follow [Design a battle using the Zama table](authori
 
 ## At the planning table
 
+- Your army starts at the bottom. North points up for Scipio and down
+  for Hannibal. The compass measures bearings from geographic north.
+- Choose a painting in **War council** to see a short report and an ink
+  circle around the sector. **Full report** opens the scout’s account.
+  **Pin area** keeps one circle while you arrange troops. It clears when
+  battle starts. The full report gives the source, age, area of uncertainty
+  and a range of possible formations where the scouts could estimate one.
+- Your troops start in camp. Open **Army** or **Deploy troops** and select
+  a card. Click in the dashed zone to place the group, or drag a line with
+  either mouse button to choose its frontage and facing. Click the card again
+  to cycle through individual formations. The badge shows how many remain in
+  camp. A check means the whole group is on the field.
+- **Lift** returns a selection to camp and clears its orders and drill.
+  **Begin battle** becomes available once every formation has a position.
+  Spectator mode retains the pack’s starting positions for both AI armies.
+
 - Select or drag a coloured formation. Its gold edge and arrow show its
   front. Infantry hold lines, horsemen use wedges, elephants use ovals and
   reserves use chevrons. Changing formation changes the displayed frontage
   and depth. The outlines are map symbols and have no independent combat rules.
 - During preparation, hover over or select a formation to raise its miniature.
-  Zoom in to reveal more figures where space permits. Uncertain reports use
-  a stamped medallion. Once battle begins, only flat formation markers remain
-  on the field, even when you zoom in or select a unit.
+  Zoom in to reveal more figures where space permits. During battle the
+  formations stay flat so their flanks remain visible.
+- A hatched patch with a question mark shows reported activity. One horse
+  symbol may represent a patrol or a whole wing. Click it during preparation
+  to read the account. The opening pause preserves your scouts’ picture.
+- During battle, hover for the latest sighting time. Faint ink means the
+  report has aged or sight was lost. A shrinking ink ring shows where a
+  new contact came from. Field reports include time spent in transit.
+  Click a patch to draft **Screen sector** for the nearest reported commander.
+  Review the point and trigger, then choose **Give directive** or **Cancel**.
+  To approach directly, choose **Move**. **Attack** needs an identified target.
 - The field measures 2.7 by 1.65 km. Contours are 2 m apart in elevation.
   Hover to read the height and ground cover. Woods halve movement speed and
   obstruct sight. Scrub slows movement by 15% and offers light cover.
@@ -34,8 +58,7 @@ To design your own battle, follow [Design a battle using the Zama table](authori
   **Briefing** has the battle plan and army losses.
 - Roman bases have ivory trim and red enamel. Carthaginian bases have
   walnut trim and blue enamel.
-- Drag a block to see the general reach for it. Pick either layout to have
-  an advisor indicate the infantry flank. The advisor also points out the
+- Drag a block to see the general reach for it. An advisor points out the
   flanks when you pause to study the deployment. **Hands on** toggles these gestures.
   They start off when your device requests reduced motion.
 - Click the bronze lamp at the upper left to snuff or relight it. Click
@@ -43,13 +66,8 @@ To design your own battle, follow [Design a battle using the Zama table](authori
 - Click the compass rose in the upper right, then two map positions to read
   distance and bearing. Click again to start another measurement. **Esc**,
   right-click or click the compass again to return to giving orders.
-- **Rome** has 19 blocks. Velites screen the aligned hastati, principes and
-  triarii. Leave lanes through the centre and exploit the cavalry advantage.
-- **Carthage** has 18 blocks. Four elephant groups lead the mercenaries,
-  African troops and veterans. Protect the wings and look for dense ranks.
-- Use the first layout button to restore historical positions, facings and
-  formations. **Close ranks** pulls the centre together. Both preserve opening
-  orders. Select blocks and press **H** to cancel their orders.
+- Rome has 19 formations and Carthage has 18. Select deployed formations
+  and press **H** to cancel their orders.
 - Drag blocks or the general within the dashed area. **Shift** adds to the
   selection, **Q/E** turns it, and **R** cycles the available formations.
   Right-click a destination or a visible enemy to give opening orders.
@@ -59,6 +77,23 @@ To design your own battle, follow [Design a battle using the Zama table](authori
   For example, choose **Attack objective**, click the map and set **Start**
   to **On signal**. Choose **Advance** and click **Give directive**. Once
   battle begins, send **Advance** to release waiting commanders within reach.
+
+## Rehearse a response
+
+Select a deployed formation or group in **Army** and choose **Drill**.
+Pick an enemy type or **Any enemy**, an optional distance in metres,
+a formation and a response. Choose **Hold**, **Move** or **Guard**.
+For a move or guard, click a point on the map. A group keeps its spacing
+around that point.
+
+**Draw trigger line** adds a condition. Drag across a stretch of ground.
+The enemy must be between the ends and on the formation’s side of the
+line. The short ticks show the watched side. A range, if set, also applies.
+
+Choose **Arm drill**. Each formation acts once on what it sees for itself.
+A mistaken sighting can trigger the drill. Once fighting starts, **Send
+drill** and **Clear drill** travel by messenger. The card shows the last
+status your general knows. Check **Dispatches** for execution reports.
 
 ## Draw a plan
 
@@ -88,9 +123,14 @@ it snaps to free space as a group. A turn needs clearance. Cycling
 formations skips shapes that would run into a neighbouring unit.
 
 In battle the same gesture sends individual movement orders by courier.
-The dashed line marks requested positions. Each unit turns as it marches.
-Only deployment sets an exact facing. Scroll changes are also sent by
-courier and may arrive separately.
+The dashed line marks requested positions and the arrow sets the final
+facing. The block can step sideways to dress the line over short distances.
+Changing formation sends a separate order that can arrive at another time.
+
+Formed ranks close straight ahead when their fronts overlap sufficiently.
+A unit pinned in melee keeps its facing, even when attacked on a second
+edge. To turn a flank, work around the end of the line or through a gap.
+A rout breaks the formation and lets the survivors turn to flee.
 
 **Begin battle** starts the clock. The same map and orders carry over to the
 field table. Hover for names, select to inspect morale and orders, scroll to

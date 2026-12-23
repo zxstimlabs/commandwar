@@ -5,11 +5,15 @@ import type { BattleDef } from "./battles";
 import type { Event } from "./generated/Event";
 import type { Phase } from "./generated/Phase";
 import type { FromWorker, ToWorker } from "./protocol";
+import { reconnaissance } from "./recon";
+import { turnTable } from "./orientation";
 import { FRAME_MS } from "./playback";
 
 const FOG_EVERY_MS = 400;
 const MAX_TICKS_PER_FRAME = 40;
 
+let recon: ReturnType<typeof reconnaissance>;
+let turn: ReturnType<typeof turnTable> | undefined;
 let battle: Battle | null = null;
 let ticksPerSecond = 0;
 let carry = 0;
@@ -18,8 +22,17 @@ let lastFog = 0;
 let fogDirty = true;
 let pending: Event[] = [];
 
-const post = (msg: FromWorker, transfer: Transferable[] = []) =>
+const post = (msg: FromWorker) => {
+  const transfer: Transferable[] = [];
+  if (msg.type === "frame") {
+    turn?.frame(msg);
+    recon?.project(msg);
+    transfer.push(msg.units.buffer, msg.leaders.buffer, msg.contacts.buffer, msg.couriers.buffer,
+      msg.engagements.buffer, msg.generals.buffer);
+    if (msg.fog) transfer.push(msg.fog.buffer);
+  }
   (self as unknown as Worker).postMessage(msg, transfer);
+};
 
 function frame() {
   if (!battle) return;
@@ -56,8 +69,6 @@ function frame() {
     lastFog = now;
     fogDirty = false;
   }
-  const transfer: Transferable[] = [units.buffer, leaders.buffer, contacts.buffer, couriers.buffer, engagements.buffer, generals.buffer];
-  if (fog) transfer.push(fog.buffer);
   post(
     {
       type: "frame",
@@ -74,7 +85,6 @@ function frame() {
       summary: JSON.parse(battle.summary()),
       fog,
     },
-    transfer,
   );
 }
 
@@ -87,7 +97,7 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
         const defs = JSON.parse(listBattles(msg.packs)) as BattleDef[];
         const def = defs.find((entry) => entry.id === msg.scenario) ?? defs[0];
         battle = new Battle(msg.packs, def.id, msg.seed, msg.viewer, Uint8Array.from(msg.ai));
-        post({
+        const ready: FromWorker = {
           type: "ready",
           def,
           info: JSON.parse(battle.info()),
@@ -95,7 +105,10 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
           unitFields: Battle.unitFields(),
           contactFields: Battle.contactFields(),
           courierFields: Battle.courierFields(),
-        });
+        };
+        turn = def.art?.table?.north_at_bottom?.[msg.viewer] ? turnTable(ready) : undefined;
+        recon = reconnaissance(ready, msg.viewer);
+        post(ready);
         break;
       }
       case "start": {
@@ -106,8 +119,17 @@ self.onmessage = async (e: MessageEvent<ToWorker>) => {
       }
       case "command": {
         if (!battle) return;
+        if (msg.command.type === "Order" && msg.command.order.kind === "Attack" && recon &&
+            !recon.canAttack(msg.command.order.target)) {
+          post({ type: "rejected", command: msg.command, reason: "Target unconfirmed. Choose an identified formation or screen the sector." });
+          break;
+        }
         try {
-          pending = pending.concat(JSON.parse(battle.command(JSON.stringify(msg.command))) as Event[]);
+          const events = JSON.parse(battle.command(JSON.stringify(turn?.command(msg.command) ?? msg.command))) as Event[];
+          pending = pending.concat(events);
+          if (msg.command.type === "Drill" && !events.some(e => e.type === "OrderNotSent")) {
+            post({ type: "drillSent", command: msg.command });
+          }
           if (msg.command.type !== "Order") fogDirty = true;
         } catch (err) {
           post({ type: "rejected", command: msg.command, reason: String((err as Error).message ?? err) });

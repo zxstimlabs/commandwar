@@ -15,8 +15,29 @@ export const PACKS: string = JSON.stringify(
 
 export type MarkerShape = "box" | "round" | "wedge" | "chevron";
 
+/** Pre-battle testimony and a sector in geographic map coordinates. */
+export type CouncilReport = {
+  title: string;
+  scene: number;
+  brief: string;
+  detail: string;
+} & (
+  | { intel: number; area: { rx: number; ry: number } }
+  | { intel?: undefined; source: string; area: { x: number; y: number; rx: number; ry: number } }
+);
+
 /** Table textures, presentation and engraved symbols supplied by a pack. */
 export interface TableArt {
+  fog?: {
+    deployment: "briefing" | "observed";
+    labels: Record<string, string>;
+    stale_after: number;
+  };
+  drill_tags?: Record<string, string>;
+  desks?: { planning?: string; battle?: string; weight?: "crescent"; trim?: string; battle_flame?: boolean }[];
+  manual_deployment?: boolean;
+  north_at_bottom?: boolean[];
+  council?: { file: string; reports: CouncilReport[][] };
   assets_from?: string;
   vegetation?: Record<string, "trees" | "brush">;
   compact?: { label: string; width: number; keep_tags: string[] };

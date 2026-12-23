@@ -2,15 +2,24 @@
 export const FRONT = 1, RIGHT = 2, REAR = 4, LEFT = 8;
 export const EDGES = [FRONT, RIGHT, REAR, LEFT];
 
-/** Use the general's observed bearing, with the same 60° half-angle as
- * WarComputer's front and rear arcs. Map coordinates increase downwards. */
-export function pressuredEdge(fx: number, fy: number, dx: number, dy: number) {
-  const length = Math.hypot(dx, dy) * Math.hypot(fx, fy);
+/** Use the nearest point of the reported footprint, as WarSim does.
+ * An offset attacker along a broad front can still be hitting it head on. */
+export function pressuredEdge(fx: number, fy: number, dx: number, dy: number, width = 0, depth = 0) {
+  const length = Math.hypot(fx, fy);
   if (length < .001) return 0;
-  const along = fx * dx + fy * dy;
-  if (along >= length * .5) return FRONT;
-  if (along <= -length * .5) return REAR;
-  return fx * dy - fy * dx > 0 ? RIGHT : LEFT;
+  const forward = (fx * dx + fy * dy) / length;
+  const right = (fx * dy - fy * dx) / length;
+  let along = forward - Math.max(-depth/2, Math.min(depth/2, forward));
+  let across = right - Math.max(-width/2, Math.min(width/2, right));
+  if (Math.hypot(along, across) < .001) {
+    along = forward;
+    across = right;
+  }
+  const distance = Math.hypot(along, across);
+  if (distance < .001) return 0;
+  if (along >= distance * .5) return FRONT;
+  if (along <= -distance * .5) return REAR;
+  return across > 0 ? RIGHT : LEFT;
 }
 
 export function pressureText(mask: number) {

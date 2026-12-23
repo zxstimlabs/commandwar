@@ -1,12 +1,13 @@
 // Relief and ground cover for the illustrated tables. Bake a single texture
 // when the field opens. Drawing coordinates below are metres in the simulation.
 import type { MapInfo } from "../generated/MapInfo";
+import { turnPoint } from "../orientation";
 import type { Table } from "./table";
 import { drawContours, hash, type Heights, terrainAt, TERRAIN_MPP } from "./terrain";
 
 type Pen = CanvasRenderingContext2D;
 
-export function paintField({ paper, art }: Table, map: MapInfo, heights: Heights) {
+export function paintField({ paper, art, northAtBottom }: Table, map: MapInfo, heights: Heights) {
   const sheet = document.createElement("canvas");
   const scale = Math.min(1, 3072 / Math.max(map.width, map.height));
   sheet.width = Math.round(map.width * scale);
@@ -33,12 +34,39 @@ export function paintField({ paper, art }: Table, map: MapInfo, heights: Heights
   ctx.strokeStyle = "#f4db9eba";
   ctx.lineWidth = 6;
   ctx.lineJoin = "round";
-  for (const { x, y } of art.spot_heights ?? []) {
+  for (const p of art.spot_heights ?? []) {
+    const { x, y } = northAtBottom ? turnPoint(map, p) : p;
     const label = "• " + Math.round(heights.at(x, y));
     ctx.strokeText(label, x - 5, y + 8);
     ctx.fillText(label, x - 5, y + 8);
   }
   ctx.restore();
+  if (art.camp) {
+    // The engraved rose belongs to the parchment. Its needle points to
+    // geographic north while labels stay upright on either side of the desk.
+    const { x, y } = art.camp.compass;
+    const north = northAtBottom ? 1 : -1;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, north);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "#ffeaaf";
+    ctx.fillStyle = "#8d2010";
+    ctx.beginPath();
+    ctx.moveTo(-12, 0);
+    ctx.lineTo(0, 78);
+    ctx.lineTo(12, 0);
+    ctx.lineTo(0, 8);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fill();
+    ctx.scale(1, north);
+    ctx.textAlign = "center";
+    ctx.font = "bold 34px Georgia, serif";
+    ctx.strokeText("N", 0, north * 98 + 12);
+    ctx.fillText("N", 0, north * 98 + 12);
+    ctx.restore();
+  }
   scaleBar(ctx, 73, map.height - 68);
   folds(ctx, map.width, map.height);
   return sheet;

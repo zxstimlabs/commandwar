@@ -1,4 +1,5 @@
 // The DOM around the map: top bar, army and selection panels, battle log, end screen.
+import { drillStatus } from "./drill-plan";
 import type { TableArt } from "./battles";
 import type { EndReason } from "./generated/EndReason";
 import type { Phase } from "./generated/Phase";
@@ -19,6 +20,8 @@ export interface SelectionDetail {
   morale: number;
   state: number;
   order: string;
+  drill?: number;
+  sendingDrill?: boolean;
   courier: string | null;
   firing: string | null;
   melee: boolean;
@@ -39,6 +42,7 @@ export interface SelectionDetail {
   news: string | null;
   /** For an enemy contact: what your side believes, and how old it is. */
   intel: {
+    source: string;
     low: number;
     high: number;
     /** Seconds since it was last seen. */
@@ -197,6 +201,7 @@ export class Hud {
       ].filter(Boolean);
       if (worn.length) lines.push(`<p class="warn">${esc(worn.join(" and ").replace(/^./, (c) => c.toUpperCase()))}.</p>`);
       if (u.routed > 0) lines.push(`<p class="dim">Has broken ${u.routed}× before: brittle.</p>`);
+      if (u.drill) lines.push(`<p>${drillStatus(u.drill)} · Last report</p>`);
       if (u.news) lines.push(`<p class="dim">${esc(u.news)}</p>`);
     } else if (u.intel) {
       const i = u.intel;
@@ -204,6 +209,7 @@ export class Hud {
       const men = i.high - i.low < 50 ? `About ${round((i.low + i.high) / 2)} men` : `${round(i.low)} to ${round(i.high)} men`;
       lines.push(`<p>${men} · <b class="${STATE_CLASS[u.state]}">${state}</b></p>`);
       if (u.pressure) lines.push(`<p class="warn">${esc(u.pressure)}</p>`);
+      lines.push(`<p class="dim">${esc(i.source)}</p>`);
       const ago = `${Math.floor(i.age / 60)}:${String(Math.round(i.age) % 60).padStart(2, "0")}`;
       lines.push(
         i.inSight
@@ -217,7 +223,7 @@ export class Hud {
     return `<div class="card ${u.own ? "own" : "enemy"}">
       ${portrait}<div class="report-summary"><h3>${esc(u.name)}</h3>
       ${u.commander ? `<p class="command-owner">Commanded by <b>${esc(u.commander)}</b></p>` : ""}
-      <p class="dim">${esc(u.type)}${u.formation ? ` in ${esc(u.formation.toLowerCase())}` : ""}${u.armor > 0 ? ` · armour ${Math.round(u.armor * 100)}%` : ""} · ${esc(u.terrain)}, ${u.elevation.toFixed(0)} m</p>
+      <p class="dim">${esc(u.type)}${u.formation ? ` in ${esc(u.formation.toLowerCase())}` : ""}${u.armor > 0 ? ` · armour ${Math.round(u.armor * 100)}%` : ""}${u.terrain ? ` · ${esc(u.terrain)}, ${u.elevation.toFixed(0)} m` : ""}</p>
       ${u.own ? `<div class="row"><span>Men</span><div class="meter"><span style="width:${strength}%"></span></div><b>${u.men}</b></div>` : ""}
       </div>
       <div class="report-body">${lines.join("")}</div>

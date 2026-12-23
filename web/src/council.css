@@ -51,7 +51,7 @@
   display:flex;
   align-items:stretch;
   padding:0 1.1vw;
-  background:linear-gradient(#36271a,#170e09);
+  background:linear-gradient(var(--trim, #36271a),#170e09);
   border-bottom:1px solid #996a38;
   box-shadow: inset 0 1px #201307, 0 3px 10px #0009;
 }
@@ -353,3 +353,6 @@
   .rts #actions svg { width:18px; height:18px; }
   .rts #commands #directive { align-content:start; }
 }
+
+.rts #banners button.placed b { background:#243b28; color:#ecffd0; }
+.rts #banners button.placed:not([aria-pressed=true]) i { filter:saturate(.48) brightness(.73); }

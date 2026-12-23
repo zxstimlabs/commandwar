@@ -614,7 +614,16 @@ mod tests {
         let mut battle = Battle { game, viewer: SideId(0), charges: Vec::new() };
         battle.step(90).unwrap();
 
-        // Use two real sightings, then arrange one mutual and one incoming link.
+        // Put two enemies in direct sight. Distant groups have no block links.
+        let w = &mut battle.game.world;
+        let general = w.sides[0].general;
+        let foes = w.units.iter_mut().filter(|u| u.side != battle.viewer && u.fighting());
+        for (unit, x) in foes.zip([-70, 70]) {
+            unit.pos = general + cw_math::Vec2::from_int(x, -80);
+        }
+        w.update_spotting();
+
+        // Arrange one mutual and one incoming link.
         let w = &battle.game.world;
         let own = w.units.iter().find(|u| u.side == battle.viewer && u.fighting()).unwrap().id;
         let visible: Vec<_> = w
@@ -623,6 +632,7 @@ mod tests {
             .filter(|u| u.side != battle.viewer)
             .filter_map(|u| battle.visible_pair(own, u.id).map(|pair| (u.id, pair[1])))
             .collect();
+        assert!(visible.len() >= 2, "the general must resolve both nearby enemies");
         let (a, first) = visible[0];
         let (b, second) = visible[1];
         let units = &mut battle.game.world.units;

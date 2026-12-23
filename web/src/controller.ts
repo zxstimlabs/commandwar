@@ -1,5 +1,7 @@
 // Ties the simulation worker, the map view and the HUD together, and turns mouse
 // and keyboard input into commands.
+import { provenance } from "./recon";
+import { centredRank, Deployment } from "./deployment";
 import type { Vec2 } from "./generated/Vec2";
 import { layLine, occupied, snapDeployment, type Footprint, type LinePlan } from "./formation";
 import { pressuredEdge, pressureText } from "./view/pressure";
@@ -48,6 +50,7 @@ export class Controller {
   private inspect: number | null = null;
   private hover: number | null = null;
   private hoverContact: number | null = null;
+  private readonly deployment?: Deployment;
   private dragging = new Map<number, { x: number; y: number }>();
   private draggingGeneral = false;
   private box: { x0: number; y0: number; x1: number; y1: number } | null = null;
@@ -73,7 +76,7 @@ export class Controller {
     this.slotOf = new Map(info.units.map((u, k) => [u.id, k]));
     hud.onSpeed = (k) => this.setSpeed(k);
     hud.onPause = () => this.togglePause();
-    hud.onBegin = () => this.send({ type: "Ready" });
+    hud.onBegin = () => this.begin();
     if (view.table) {
       if (view.table.hands && !spectate) this.hands = new CampHands(view, view.table.hands);
       const zoom = (factor: number) => view.zoomAt(view.app.screen.width / 2, view.app.screen.height / 2, factor);
@@ -89,21 +92,38 @@ export class Controller {
     }
     this.commanders = new Commanders(info, viewer, leaderFields, spectate, (cmd) => this.send(cmd), () => {
       this.putAwayCompass();
+      this.view.showLine();
       this.council?.show("commands");
       this.selected.clear();
       this.generalSelected = false;
       this.inspect = null;
     }, (text) => this.commandNews(text));
     if (view.table?.art.portraits && document.getElementById("app")!.classList.contains("rts")) {
-      this.council = new Council(info, this.typeKeys, viewer, view.table.art, this.commanders, {
+      if (view.table.art.manual_deployment && !spectate) {
+        this.deployment = new Deployment(info.units.length);
+        view.waiting = this.deployment.waiting;
+      }
+      this.council = new Council(info, this.typeKeys, viewer, view.table.art, this.commanders, view, {
         pick: (slots, add) => this.pickBlocks(slots, add),
         general: () => this.pickGeneral(),
         hold: () => this.hold(),
+        drill: (i, drill) => this.send({ type: "Drill", unit: info.units[i].id, drill }),
+        lift: () => {
+          if (!this.deployment || !this.deploying) return;
+          for (const i of this.selected) {
+            this.deployment.lift(i);
+            if (this.curr.get(i, "drill")) this.send({ type: "Drill", unit: info.units[i].id, drill: null });
+            this.send({ type: "Order", unit: info.units[i].id, order: { kind: "Hold" } });
+            this.view.holds.delete(i);
+          }
+          this.pickBlocks([], false);
+        },
         beforeOrder: () => this.putAwayCompass(),
       }, spectate);
     }
     if (view.table && !spectate) {
       this.book = new PlanBook(view, () => {
+        this.view.showLine();
         this.cancelDrag();
         this.putAwayCompass();
         this.council?.aim();
@@ -118,12 +138,29 @@ export class Controller {
     this.setSpeed(1);
   }
 
+  private begin() {
+    if (!this.deploying) return;
+    if (this.view.waiting.size) {
+      this.setPanel(true);
+      this.pickBlocks([], false);
+      return;
+    }
+    this.send({ type: "Ready" });
+  }
+
+  private get placing() {
+    return this.view.waiting.size > 0 && [...this.selected].some(i => this.view.waiting.has(i));
+  }
+
   private pickBlocks(slots: number[], add: boolean) {
     this.putAwayCompass();
     this.council?.show("troops");
     this.generalSelected = false;
     this.inspect = null;
+    this.view.showLine();
+    if (this.deployment) slots = this.deployment.pick(slots);
     const live = slots.filter(i => !this.curr.get(i, "gone"));
+    if (add && this.placing !== this.view.waiting.has(live[0])) this.selected.clear();
     if (add) {
       const remove = live.every(i => this.selected.has(i));
       for (const i of live) {
@@ -144,6 +181,7 @@ export class Controller {
   }
 
   private hold() {
+    if (this.placing) return;
     if (this.book?.active) this.book.open(false);
     this.council?.aim();
     for (const i of this.selected) this.send({ type: "Order", unit: this.info.units[i].id, order: { kind: "Hold" } });
@@ -200,6 +238,15 @@ export class Controller {
 
   onMessage(msg: FromWorker) {
     switch (msg.type) {
+      case "drillSent": {
+        const i = this.slotOf.get(msg.command.unit);
+        if (i === undefined) break;
+        this.council?.drills?.remember(i, msg.command.drill ?? null);
+        const action = this.deploying ? (msg.command.drill ? "Drill armed" : "Drill cleared")
+          : (msg.command.drill ? "Drill sent" : "Recall sent");
+        this.hud.log(this.tick, `${this.name(msg.command.unit)} · ${action}.`, "quiet");
+        break;
+      }
       case "frame":
         this.onFrame(msg);
         if (!this.view.app.ticker.started) this.view.app.start();
@@ -236,6 +283,9 @@ export class Controller {
     }
     this.curr = units;
     this.contacts = contacts;
+    this.view.estimates?.receive(f.estimates ?? [], contacts, f.phase.phase === "Battle");
+    this.view.reported = f.estimates ?? [];
+    if (this.hoverContact !== null && !contacts.has(this.hoverContact)) this.hoverContact = null;
     if (advance) {
       this.noticeContacts();
       this.noticeReports();
@@ -255,7 +305,8 @@ export class Controller {
       this.generals[this.viewer * 3 + 1] = this.generalDragTo.y;
     }
     this.tick = f.tick;
-    if (this.view.table && !this.layoutSet && f.phase.phase === "Deployment") {
+    this.deployment?.confirm(i => ({ x: units.get(i, "x"), y: units.get(i, "y") }));
+    if (this.view.table && !this.deployment && !this.layoutSet && f.phase.phase === "Deployment") {
       this.bindLayouts();
     }
     const wasDeploying = this.deploying;
@@ -289,7 +340,7 @@ export class Controller {
     for (const i of this.selected) if (this.curr.get(i, "gone") > 0) this.selected.delete(i);
     if (this.inspect !== null && !this.contacts.has(this.inspect)) this.inspect = null;
     const selection = this.selectionDetails();
-    this.council?.update(this.curr, this.selected, this.generalSelected, selection, this.summary[this.viewer], this.phase.phase);
+    this.council?.update(this.curr, this.selected, this.generalSelected, selection, this.summary[this.viewer], this.phase.phase, this.deploying ? this.deployment?.waiting : undefined);
     this.hud.update({
       tick: this.tick,
       phase: this.phase,
@@ -318,8 +369,13 @@ export class Controller {
           !c.has(id) || !c.get(id, "sight") || c.get(id, "lost")) continue;
       if (kind === 0) {
         const dx = c.get(id, "x") - u.get(slot, "x"), dy = c.get(id, "y") - u.get(slot, "y");
-        const edge = pressuredEdge(u.get(slot, "fx"), u.get(slot, "fy"), dx, dy);
-        const other = pressuredEdge(c.get(id, "fx"), c.get(id, "fy"), -dx, -dy);
+        const unit = this.info.units[slot], enemy = this.info.types[c.get(id, "type")];
+        const form = this.info.formations[u.get(slot, "form")];
+        const opposing = this.info.formations[c.get(id, "form")];
+        const edge = pressuredEdge(u.get(slot, "fx"), u.get(slot, "fy"), dx, dy,
+          unit.frontage * (form?.frontage ?? 1), unit.depth * (form?.depth ?? 1));
+        const other = pressuredEdge(c.get(id, "fx"), c.get(id, "fy"), -dx, -dy,
+          (enemy?.frontage ?? 0) * (opposing?.frontage ?? 1), (enemy?.depth ?? 0) * (opposing?.depth ?? 1));
         this.pressure.set(slot, (this.pressure.get(slot) ?? 0) | edge);
         this.enemyPressure.set(id, (this.enemyPressure.get(id) ?? 0) | other);
         continue;
@@ -418,6 +474,12 @@ export class Controller {
       case "OrderAcknowledged":
         log(`${this.name(e.unit)} reports: orders received.`, "quiet");
         break;
+      case "HookStopped":
+        console.warn("Pack hook stopped", e.pack, e.why);
+        break;
+      case "DrillReported":
+        if (e.side === this.viewer) log(`${this.name(e.unit)} · Drill ${e.fired ? "executed" : "cleared"} (reported).`, e.fired ? "good" : "quiet");
+        break;
       case "UnitLost":
         // Only the enemy's: yours come in reports.
         log(e.reason === "Fled" ? "An enemy block has fled the field." : "An enemy block has been shattered.", "good");
@@ -441,7 +503,8 @@ export class Controller {
       const y = t.get(i, "y");
       const order = t.get(i, "order");
       const target = t.get(i, "target");
-      const courier = this.couriers.find((c) => c.unit === i);
+      const drillCourier = this.couriers.find(c => c.unit === i && c.order === 6);
+      const courier = drillCourier ?? this.couriers.find(c => c.unit === i);
       const contact = (id: number) => (this.contacts.has(id) ? `the enemy ${guessedType(this.info, this.contacts.get(id, "type"), this.contacts.get(id, "conf")).toLowerCase()}` : "the enemy");
       return {
         own: true,
@@ -453,12 +516,14 @@ export class Controller {
         start: u.start_men,
         morale: t.get(i, "morale"),
         state: t.get(i, "state"),
-        order: order === 1 ? "Marching" : order === 2 ? `Attacking ${contact(target)}` : order === 0 ? "Holding" : "",
+        order: this.view.waiting.has(i) ? "Awaiting deployment" : order === 1 ? "Marching" : order === 2 ? `Attacking ${contact(target)}` : order === 0 ? "Holding" : "",
+        drill: t.get(i, "drill"),
+        sendingDrill: !!drillCourier,
         courier: courier ? mmss(courier.eta) : null,
         firing: t.get(i, "fire") >= 0 ? contact(t.get(i, "fire")) : null,
         melee: t.get(i, "melee") >= 0 || this.pressure.has(i),
         pressure: pressureText(this.pressure.get(i) ?? 0),
-        terrain: terrainName(this.info.map, x, y),
+        terrain: this.view.waiting.has(i) ? "" : terrainName(this.info.map, x, y),
         elevation: t.get(i, "elev"),
         formation: this.info.formations[t.get(i, "form")]?.name ?? null,
         disorder: t.get(i, "disorder"),
@@ -468,7 +533,7 @@ export class Controller {
         ammo: u.ammo !== null && t.get(i, "ammo") >= 0 ? { left: t.get(i, "ammo") * u.ammo, full: u.ammo } : null,
         armor: u.armor,
         intel: null,
-        news: t.get(i, "by") < 0 ? "In your sight." : `Reported ${mmss(t.get(i, "age"))} ago, by ${this.info.links[t.get(i, "by")]?.name.toLowerCase() ?? "messenger"}.`,
+        news: this.view.waiting.has(i) ? "Choose a position on the map." : t.get(i, "by") < 0 ? "In your sight." : `Reported ${mmss(t.get(i, "age"))} ago, by ${this.info.links[t.get(i, "by")]?.name.toLowerCase() ?? "messenger"}.`,
       };
     });
   }
@@ -504,6 +569,7 @@ export class Controller {
       armor: 0,
       news: null,
       intel: {
+        source: provenance(c.get(id, "src"), c.get(id, "age"), c.get(id, "arrived")),
         low: c.get(id, "lo"),
         high: c.get(id, "hi"),
         age: c.get(id, "age"),
@@ -549,6 +615,7 @@ export class Controller {
       dragging: this.dragging,
       box: this.box,
     });
+    this.council?.drills?.draw();
     this.hands?.draw(this.deploying && !this.book?.active && !this.line && !this.paused && !this.panning && !this.box && !this.draggingGeneral
       && !this.selected.size && !this.generalSelected && !this.view.camp?.ruler.active && this.commanders.map.selected === null);
   }
@@ -590,12 +657,12 @@ export class Controller {
   private fixedExcept(slots: ReadonlySet<number>) {
     const fixed: Footprint[] = [];
     for (let i = 0; i < this.info.units.length; i++) {
-      if (!slots.has(i) && !this.curr.get(i, "gone")) fixed.push(this.footprint(i));
+      if (!slots.has(i) && !this.view.waiting.has(i) && !this.curr.get(i, "gone")) fixed.push(this.footprint(i));
     }
     return fixed;
   }
 
-  private previewLine() {
+  private previewLine(tap?: Vec2) {
     const line = this.line;
     if (!line) return;
     const { start, end, slots, deploying } = line;
@@ -603,25 +670,28 @@ export class Controller {
     this.info.units.forEach((unit, slot) => {
       if (this.curr.get(slot, "gone")) return;
       const inLine = slots.has(slot);
-      if (!inLine && !deploying) return;
+      if (!inLine && (!deploying || this.view.waiting.has(slot))) return;
       let form = this.curr.get(slot, "form");
       const known = unit.formations;
       if (inLine && known.length && line.step) {
         form = known[((known.indexOf(form) + line.step) % known.length + known.length) % known.length];
       }
-      (inLine ? units : fixed).push(this.footprint(slot, form));
+      const unitFoot = this.footprint(slot, form);
+      if (this.view.waiting.has(slot)) unitFoot.pos = start;
+      (inLine ? units : fixed).push(unitFoot);
     });
     const zone = deploying ? this.info.sides[this.viewer].deploy_zone :
       { min: { x: 0, y: 0 }, max: { x: this.info.map.width, y: this.info.map.height } };
-    const plan = layLine(start, end, units, zone, fixed, line.flip, line.shift);
+    const rank = tap ? centredRank(tap, units) : { start, end };
+    const plan = layLine(rank.start, rank.end, units, zone, fixed, line.flip, line.shift);
     if (!deploying && plan.error) plan.error = "Outside the field";
     line.plan = plan;
-    this.view.showLine(plan, deploying);
+    this.view.showLine(plan);
     const forms = [...new Set(units.map(u => this.info.formations[u.form]?.name))].join(" / ");
     this.hud.cursor(plan.error ?? [
       deploying ? "Deploy" : "March by courier", forms, Math.round(plan.length) + " m",
       plan.rows + (plan.rows === 1 ? " row" : " rows"), Math.round(plan.gap) + " m gap",
-      deploying ? "Wheel to form · X to flip" : "Wheel to form",
+      "Wheel to form · X to flip",
     ].join(" · "));
   }
 
@@ -631,6 +701,7 @@ export class Controller {
       line.end = p;
       this.previewLine();
     }
+    else if (this.placing) this.previewLine(line.start);
     this.line = undefined;
     this.view.showLine();
     this.view.app.canvas.style.cursor = "default";
@@ -642,14 +713,17 @@ export class Controller {
     for (const { slot, form, pos, facing, width } of plan.places) {
       const unit = this.info.units[slot].id;
       if (this.curr.get(slot, "form") !== form) this.send({ type: "Form", unit, formation: form });
-      if (this.deploying) this.send({ type: "Deploy", unit, pos, facing });
-      else {
-        this.send({ type: "Order", unit, order: { kind: "Move", to: pos } });
+      if (this.deploying) {
+        this.deployment?.place(slot, pos);
+        this.send({ type: "Deploy", unit, pos, facing });
+      } else {
+        this.send({ type: "Order", unit, order: { kind: "Move", to: pos, facing } });
         this.view.destinations.set(slot, { pos, facing, width });
       }
     }
     if (this.deploying) {
       this.view.settle(plan);
+      if (this.placing) this.selected.clear();
       this.hands?.place(plan.places[0].pos, plan.places.length > 2 ? plan.places.at(-1)?.pos : undefined);
     }
   }
@@ -697,6 +771,8 @@ export class Controller {
       this.hud.cursor("");
       this.view.app.canvas.style.cursor = "default";
     }
+    if (this.placing) this.view.showLine();
+    if (this.council?.drills?.active) this.council.drills.close();
     if (this.book?.active && !this.book.writing) this.book.cancel();
     this.hands?.release();
     this.heldUnit = undefined;
@@ -726,6 +802,7 @@ export class Controller {
   private pointerDown(e: PointerEvent) {
     const p = this.local(e);
     if (this.line) return;
+    if (this.council?.drills?.active) return this.council.drills.down(p, e.button);
     if (this.book?.active && e.button !== 1) {
       if (e.button === 2) this.book.open(false);
       else if (e.button === 0) this.book.down(p);
@@ -739,6 +816,11 @@ export class Controller {
     if (this.view.camp?.ruler.active && (e.button === 0 || e.button === 2)) {
       if (e.button === 2) this.putAwayCompass();
       else this.panning = { x: p.sx, y: p.sy, moved: false };
+      return;
+    }
+    if (this.placing && !e.altKey && (e.button === 0 || e.button === 2)) {
+      this.line = { start: p, end: p, slots: new Set(this.selected), deploying: true,
+        flip: false, step: 0, shift: false, button: e.button };
       return;
     }
     if (!this.ended && !this.spectate && e.button === 0) {
@@ -803,6 +885,14 @@ export class Controller {
       this.generalSelected = false;
       return;
     }
+    const mark = this.view.estimates?.at(p.x, p.y);
+    if (mark && !e.shiftKey && !e.altKey && !this.spectate) {
+      this.hud.cursor("");
+      if (document.getElementById("app")!.classList.contains("wide")) this.setPanel(true);
+      if (this.deploying && mark.report !== undefined) this.council?.report(mark.report);
+      else if (this.info.leaders.length) this.commanders.draftScreen(p);
+      return;
+    }
     if (e.shiftKey || (this.view.table && e.pointerType === "mouse" && !e.altKey &&
         p.x >= 0 && p.y >= 0 && p.x <= this.info.map.width && p.y <= this.info.map.height && !this.view.camp?.hint(p))) {
       if (!e.shiftKey) this.selected.clear();
@@ -813,6 +903,10 @@ export class Controller {
 
   private pointerMove(e: PointerEvent) {
     const p = this.local(e);
+    if (this.council?.drills?.active) {
+      this.hud.cursor("");
+      return this.council.drills.move(p);
+    }
     if (this.line) {
       const line = this.line;
       if (line.plan || Math.hypot(p.x - line.start.x, p.y - line.start.y) * this.view.zoom >= 6) {
@@ -828,6 +922,20 @@ export class Controller {
       this.book.move(p);
       return;
     }
+    if (this.placing && !this.view.camp?.ruler.active && !this.panning) {
+      this.hover = this.hoverContact = null;
+      if (e.target === this.view.app.canvas && !e.altKey) {
+        this.view.app.canvas.style.cursor = "crosshair";
+        this.line = { start: p, end: p, slots: new Set(this.selected), deploying: true,
+          flip: false, step: 0, shift: false, button: 0 };
+        this.previewLine(p);
+        this.line = undefined;
+      } else {
+        this.view.showLine();
+        this.hud.cursor("");
+      }
+      return;
+    }
     const camp = this.view.camp;
     const measuring = camp?.ruler.active;
     this.hover = measuring ? null : this.ownUnitAt(p.x, p.y);
@@ -837,9 +945,18 @@ export class Controller {
     const directive = this.commanders.map.selected !== null;
     const free = !directive && !flag && !token && !this.dragging.size && !this.draggingGeneral && !this.box;
     const hint = camp?.hint((measuring || free) && e.target === this.view.app.canvas ? p : undefined);
+    const mark = free && !measuring ? this.view.estimates?.at(p.x, p.y) : undefined;
     this.view.app.canvas.style.cursor = measuring ? "crosshair" : flag ? "pointer"
-      : directive ? "crosshair" : hint || token ? "pointer" : "default";
+      : directive ? "crosshair" : hint || token || mark ? "pointer" : "default";
     if (hint) this.hud.cursor(hint);
+    else if (mark) {
+      const label = this.view.table?.art.fog?.labels[mark.tag] ?? "Troops";
+      const action = this.deploying && mark.report !== undefined ? "Read report"
+        : this.info.leaders.length ? "Click to draft a screen" : "";
+      const when = mark.source;
+      this.hud.cursor([label, mark.stale ? "Old report" : "Strength unknown", when,
+        !this.spectate && action].filter(Boolean).join(" · "));
+    }
     else if (p.x >= 0 && p.y >= 0 && p.x <= this.info.map.width && p.y <= this.info.map.height) {
       const g = this.ownGeneral();
       const unit = this.hover !== null ? this.info.units[this.hover].name
@@ -895,6 +1012,7 @@ export class Controller {
   private generalDragTo: { x: number; y: number } | null = null;
 
   private pointerUp(e: PointerEvent) {
+    if (this.council?.drills?.active) return this.council.drills.up(this.local(e));
     if (this.line) {
       if (e.button === this.line.button) this.finishLine(this.local(e));
       return;
@@ -935,7 +1053,7 @@ export class Controller {
       const a = this.view.toWorld(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1));
       const z = this.view.toWorld(Math.max(b.x0, b.x1), Math.max(b.y0, b.y1));
       for (let i = 0; i < this.info.units.length; i++) {
-        if (this.curr.get(i, "gone") > 0) continue;
+        if (this.view.waiting.has(i) || this.curr.get(i, "gone") > 0) continue;
         const { x, y } = this.view.table ? this.view.displayedUnit(i)
           : { x: this.curr.get(i, "x"), y: this.curr.get(i, "y") };
         if (x >= a.x && x <= z.x && y >= a.y && y <= z.y) this.selected.add(i);
@@ -949,7 +1067,7 @@ export class Controller {
       if (target) {
         this.panning = null;
         if (p.x < 0 || p.y < 0 || p.x > this.info.map.width || p.y > this.info.map.height) return;
-        if (target === "attack" && this.contactAt(p.x, p.y) === null) return;
+        if (target === "attack" && this.contactAt(p.x, p.y) === null) return this.hud.cursor("Attack requires an identified formation.");
         this.giveOrder(p.x, p.y, target === "march");
         this.council?.aim();
         return;
@@ -977,6 +1095,9 @@ export class Controller {
     }
     if (this.selected.size === 0) return;
     const enemy = moveOnly ? null : this.contactAt(wx, wy);
+    if (enemy === null && !moveOnly && this.view.estimates?.at(wx, wy)) {
+      return this.hud.cursor("Unconfirmed sighting · Use Move to approach the area.");
+    }
     if (enemy !== null) {
       for (const i of this.selected) this.send({ type: "Order", unit: this.info.units[i].id, order: { kind: "Attack", target: enemy } });
       return;
@@ -1000,6 +1121,16 @@ export class Controller {
   }
 
   private keyDown(e: KeyboardEvent) {
+    if (e.target instanceof Element && e.target.closest("dialog")) return;
+    if (this.council?.drills?.active) {
+      if (e.key === "Escape") this.council.drills.close();
+      else if (e.key === " " && !(e.target instanceof Element && e.target.closest("input,select,button"))) {
+        e.preventDefault();
+        this.togglePause();
+      }
+      return;
+    }
+    if (e.target instanceof HTMLButtonElement && e.target.closest("#reports") && e.key === " ") return;
     if (this.book?.writing) {
       if (e.key === "Escape") this.book.cancel();
       return;
@@ -1008,7 +1139,7 @@ export class Controller {
       if (e.key === "Escape") this.cancelDrag();
       else if (this.line.plan && (e.key === "Shift" || e.key.toLowerCase() === "x")) {
         if (e.key === "Shift") this.line.shift = true;
-        else if (!e.repeat && this.deploying) this.line.flip = !this.line.flip;
+        else if (!e.repeat) this.line.flip = !this.line.flip;
         this.previewLine();
       }
       e.preventDefault();
@@ -1062,23 +1193,25 @@ export class Controller {
         this.view.fit();
         break;
       case "escape":
+        this.view.showLine();
+        this.hud.cursor("");
         this.selected.clear();
         this.generalSelected = false;
         this.inspect = null;
         break;
       case "enter":
-        if (this.deploying) this.send({ type: "Ready" });
+        this.begin();
         break;
       case "q":
       case "e":
-        if (this.deploying) this.rotateSelected(k === "q" ? -Math.PI / 4 : Math.PI / 4);
+        if (this.deploying && !this.placing) this.rotateSelected(k === "q" ? -Math.PI / 4 : Math.PI / 4);
         break;
     }
   }
 
   /** Each selected unit takes up the next formation its type knows. */
   private nextFormation() {
-    const fixed = this.view.table && this.deploying ? this.fixedExcept(this.selected) : undefined;
+    const fixed = this.view.table && this.deploying && !this.placing ? this.fixedExcept(this.selected) : undefined;
     const attempts = Math.max(1, ...[...this.selected].map(i => this.info.units[i].formations.length - 1));
     for (let step = 1; step <= attempts; step++) {
       const changes = [...this.selected].map(i => {

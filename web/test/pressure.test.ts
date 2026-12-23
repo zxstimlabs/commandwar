@@ -39,3 +39,10 @@ test("pressure strokes follow the actual outline including curved and concave ed
     }
   }
 });
+
+test("an offset clash across a broad front is frontal until an attacker works around the end", () => {
+  expect(pressuredEdge(0, -1, 95, -50, 230, 68)).toBe(FRONT);
+  expect(pressuredEdge(0, -1, 160, -45, 230, 68)).toBe(RIGHT);
+  expect(pressuredEdge(0, -1, -160, 15, 230, 68)).toBe(LEFT);
+  expect(pressuredEdge(0, -1, 95, 50, 230, 68)).toBe(REAR);
+});

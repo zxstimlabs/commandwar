@@ -6,6 +6,8 @@ const assets = import.meta.glob<string>("../../../packs/*/art/*.{jpg,png,webp}",
 });
 
 export interface Table {
+  northAtBottom: boolean;
+  desk?: NonNullable<TableArt["desks"]>[number];
   paper: HTMLImageElement;
   planning: HTMLImageElement;
   battle: Promise<HTMLImageElement | undefined>;
@@ -17,8 +19,10 @@ export interface Table {
 
 /** Only a pack with a complete table replaces the procedural map. */
 export async function prepareTable(def: BattleDef, viewer: number): Promise<Table | undefined> {
-  const art = def.art?.table;
-  if (!art) return;
+  const base = def.art?.table;
+  if (!base) return;
+  const desk = base.desks?.[viewer];
+  const art = { ...base, planning: desk?.planning ?? base.planning, battle: desk?.battle ?? base.battle };
   const asset = (file: string) => assets[`../../../packs/${def.pack}/art/${file}`]
     ?? assets[`../../../packs/${art.assets_from}/art/${file}`];
   const [paper, planning, battle, lamp] = [art.map, art.planning, art.battle, ...(art.camp ? [art.camp.lamp] : [])].map((file) => {
@@ -55,6 +59,10 @@ export async function prepareTable(def: BattleDef, viewer: number): Promise<Tabl
   });
   if (art.portraits && asset(art.portraits.file)) {
     app.classList.add("rts");
+    if (desk?.trim) app.style.setProperty("--trim", desk.trim);
+    if (art.council && asset(art.council.file)) {
+      app.style.setProperty("--scenes", `url("${asset(art.council.file)}")`);
+    }
     app.style.setProperty("--timber", `url("${asset(art.planning)}")`);
     app.style.setProperty("--portraits", `url("${asset(art.portraits.file)}")`);
   }
@@ -70,11 +78,11 @@ export async function prepareTable(def: BattleDef, viewer: number): Promise<Tabl
   el("briefing").after(orders);
   el("side").append(el("log"));
   const hands = art.hands && { general: asset(art.hands.general), advisor: asset(art.hands.advisor) };
-  return { paper, planning, battle: battleSurface, art, hands, lamp, miniatures: await minis };
+  return { desk, northAtBottom: !!art.north_at_bottom?.[viewer], paper, planning, battle: battleSurface, art, hands, lamp, miniatures: await minis };
 }
 
 /** Two cast bronze weights straddle opposite edges of the sheet. */
-export function paperweights(width: number, height: number) {
+export function paperweights(width: number, height: number, ornament?: "crescent") {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 256;
   const ctx = canvas.getContext("2d")!;
@@ -96,16 +104,23 @@ export function paperweights(width: number, height: number) {
   disc(85, bronze);
   disc(77, "#4c280f");
   disc(72, bronze);
-  disc(66, "#462410");
-  for (let i = 0; i < 12; i++) {
-    ctx.rotate(Math.PI / 6);
-    ctx.beginPath();
-    ctx.ellipse(0, 37, 8, 23, 0, 0, Math.PI * 2);
-    ctx.fillStyle = i > 3 && i < 9 ? "#d09449" : "#996032";
-    ctx.fill();
+  if (ornament === "crescent") {
+    disc(66, "#0d4145");
+    disc(47, bronze, 5);
+    disc(47, "#0d4145", -16);
+    disc(20, bronze, -16);
+  } else {
+    disc(66, "#462410");
+    for (let i = 0; i < 12; i++) {
+      ctx.rotate(Math.PI / 6);
+      ctx.beginPath();
+      ctx.ellipse(0, 37, 8, 23, 0, 0, Math.PI * 2);
+      ctx.fillStyle = i > 3 && i < 9 ? "#d09449" : "#996032";
+      ctx.fill();
+    }
+    disc(25, "#3b1e0a");
+    disc(22, bronze);
   }
-  disc(25, "#3b1e0a");
-  disc(22, bronze);
   const texture = Texture.from(canvas);
   texture.source.autoGenerateMipmaps = true;
   const pair: Sprite[] = [];
@@ -142,7 +157,7 @@ export class TableSurface extends Container {
     };
   }
 
-  constructor(table: Table, private readonly map: { width: number; height: number }) {
+  constructor(private readonly table: Table, private readonly map: { width: number; height: number }) {
     super();
     this.position.set(map.width / 2, map.height / 2);
     this.planning = this.surface(table.planning);
@@ -169,8 +184,12 @@ export class TableSurface extends Container {
     sprite.setSize(this.spanX / scale, this.spanY / scale);
   }
 
-  resize(width: number, height: number) {
-    this.minZoom = .79 * Math.min(width / this.map.width, height / this.map.height);
+  resize(width: number, height: number, fit: number, top: number) {
+    // Edge ornaments are close to the sides of a fitted, illustrated desk.
+    // If the lamp sits above the map, the parchment can be off centre.
+    const offset = Math.abs(top + this.map.height * fit / 2 - height / 2);
+    this.minZoom = this.table.desk?.planning ? Math.min(.95, height / (height + 2 * offset)) * fit
+      : .79 * Math.min(width / this.map.width, height / this.map.height);
     this.spanX = width / this.minZoom;
     this.spanY = height / this.minZoom;
     this.layout(this.planning);

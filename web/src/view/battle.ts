@@ -2,6 +2,8 @@
 // couriers, orders, fire and fog drawn on top. It only draws; input and HUD live
 // elsewhere. It is shown only your side's picture: enemies are contacts, judged
 // from a distance and aging once out of sight.
+import { Estimates } from "./estimates";
+import type { Estimate } from "../protocol";
 import { Application, Container, Graphics, Sprite, Text, Texture } from "pixi.js";
 import { separateFronts, type Front } from "./contact";
 import { Clashes, WarPiece } from "./pieces";
@@ -19,10 +21,10 @@ import { FOG_SCALE, FogCanvas, Heights, TERRAIN_MPP, paintTerrain } from "./terr
 export const UNIT_FIELDS = [
   "x", "y", "fx", "fy", "men", "morale", "state", "gone",
   "order", "ox", "oy", "target", "eta", "fire", "melee", "elev", "routed", "ammo", "form",
-  "disorder", "fatigue", "age", "by", "cmd",
+  "disorder", "fatigue", "age", "by", "cmd", "drill",
 ] as const;
 export const CONTACT_FIELDS = [
-  "id", "side", "x", "y", "fx", "fy", "err", "type", "conf", "lo", "hi", "state", "form", "age", "sight", "lost", "fire",
+  "id", "side", "x", "y", "fx", "fy", "err", "type", "conf", "lo", "hi", "state", "form", "age", "sight", "lost", "fire", "src", "arrived", "from",
 ] as const;
 export const COURIER_FIELDS = ["x", "y", "unit", "leader", "order", "ox", "oy", "eta"] as const;
 export type UnitField = (typeof UNIT_FIELDS)[number];
@@ -278,6 +280,9 @@ export class BattleView {
   tx = 0;
   ty = 0;
 
+  readonly estimates?: Estimates;
+  reported: Estimate[] = [];
+  waiting: ReadonlySet<number> = new Set();
   readonly notes = new Container();
   private readonly preview = new Container();
   private readonly guide = this.preview.addChild(new Graphics());
@@ -287,7 +292,7 @@ export class BattleView {
   private readonly arrival = new Map<number, { from: Vec2; to: Vec2; start: number }>();
   private readonly reduced = matchMedia("(prefers-reduced-motion: reduce)");
 
-  showLine(line?: LinePlan, deploy = true) {
+  showLine(line?: LinePlan) {
     this.preview.visible = !!line;
     if (!line || !this.table) return;
     const g = this.guide.clear();
@@ -313,7 +318,7 @@ export class BattleView {
       ghost.orient(Math.atan2(facing.x, -facing.y), pos);
       ghost.position.copyFrom(pos);
     }
-    if (deploy) routeInk(g, mid, { x: mid.x + facing.x * 46 * px, y: mid.y + facing.y * 46 * px }, 3 * px, color, 1);
+    routeInk(g, mid, { x: mid.x + facing.x * 46 * px, y: mid.y + facing.y * 46 * px }, 3 * px, color, 1);
   }
 
   settle(line: LinePlan) {
@@ -321,7 +326,8 @@ export class BattleView {
     const now = performance.now();
     line.places.forEach(({ slot, pos }, j) => {
       const body = this.sprites[slot].body;
-      this.arrival.set(slot, { from: { x: body.x, y: body.y }, to: pos, start: now + j * 230 / line.places.length });
+      const from = this.waiting.has(slot) ? { x: pos.x, y: pos.y + 36 } : { x: body.x, y: body.y };
+      this.arrival.set(slot, { from, to: pos, start: now + j * 230 / line.places.length });
     });
   }
 
@@ -429,6 +435,7 @@ export class BattleView {
     this.world.addChild(terrain, this.zones, this.fogSprite);
     if (this.camp) this.world.addChild(this.camp.paper.fittings);
     else if (table) this.world.addChild(...paperweights(info.map.width, info.map.height));
+    if (table?.art.fog) this.estimates = this.notes.addChild(new Estimates(table.art, info.sides.map(s => s.color)));
     this.world.addChild(this.doubt, this.notes, this.orders, this.fire, this.unitLayer, this.clashes.effects, this.preview);
     if (this.camp) this.world.addChild(this.camp.air);
     this.world.addChild(this.markers, this.labelLayer);
@@ -486,8 +493,8 @@ export class BattleView {
     const moved = previous && (this.zoom !== previous.fit || this.tx !== previous.tx || this.ty !== previous.ty);
     const centre = moved && this.toWorld(previous.width / 2, previous.height / 2);
     const magnification = previous ? this.zoom / previous.fit : 1;
-    this.desk?.resize(width, height);
     this.fit();
+    this.desk?.resize(width, height, this.zoom, this.ty);
     this.viewport = { width, height, fit: this.zoom, tx: this.tx, ty: this.ty };
     if (this.desk && centre) {
       this.zoom = Math.max(this.desk.minZoom, Math.min(this.zoom * magnification, 6));
@@ -579,7 +586,7 @@ export class BattleView {
     let best: number | null = null;
     let bestD = Infinity;
     for (let i = 0; i < this.info.units.length; i++) {
-      if (t.get(i, "gone") > 0) continue;
+      if (this.waiting.has(i) || t.get(i, "gone") > 0) continue;
       const w = this.unitWidth(i, t.get(i, "men"), t.get(i, "form")) / 2 + slop;
       const d = this.unitDepth(i, t.get(i, "form")) / 2 + slop;
       const dist = this.table ? this.sprites[i].pick(wx, wy, slop) : hit(wx, wy, t.get(i, "x"), t.get(i, "y"), t.get(i, "fx"), t.get(i, "fy"), w, d);
@@ -622,14 +629,16 @@ export class BattleView {
       || (dx >= 0 && dx < radius * 1.8 && dy < -radius * 2 && dy > -radius * 3.2);
   }
 
-  private drawCommanders(commands: CommandMap) {
+  private drawCommanders(commands: CommandMap, units: UnitTable) {
     const { reports, selected, objective, watch, radius } = commands;
     const g = this.flags.clear();
     const color = this.colors[this.viewer];
     const size = this.flagSize();
     this.flagNumbers.forEach((text, i) => {
       const r = reports[i];
-      text.visible = Number.isFinite(r?.x) && Number.isFinite(r?.y);
+      const present = !this.waiting.size || selected === i ||
+        this.info.units.some((_, k) => !this.waiting.has(k) && units.get(k, "cmd") === i);
+      text.visible = present && Number.isFinite(r?.x) && Number.isFinite(r?.y);
       if (!text.visible) return;
       const x = r.x * this.zoom + this.tx;
       const y = r.y * this.zoom + this.ty;
@@ -685,9 +694,10 @@ export class BattleView {
   }
 
   draw(s: DrawState) {
+    this.estimates?.update(this.reported, this.zoom);
     if (!s.deploying) this.desk?.showBattle();
     this.camp?.draw(this.zoom, s.paused || s.ended);
-    this.drawCommanders(s.commands);
+    this.drawCommanders(s.commands, s.curr);
     this.world.position.set(this.tx, this.ty);
     this.world.scale.set(this.zoom);
     const px = 1 / this.zoom; // one screen pixel in metres
@@ -739,7 +749,7 @@ export class BattleView {
     const n = this.info.units.length;
     for (let i = 0; i < n; i++) {
       const sp = this.sprites[i];
-      const show = curr.get(i, "gone") === 0;
+      const show = !this.waiting.has(i) && curr.get(i, "gone") === 0;
       sp.body.visible = show;
       sp.label.visible = show && (!this.table || s.hover === i || (s.selected.has(i) && s.selected.size === 1));
       if (!show) {
@@ -873,7 +883,7 @@ export class BattleView {
     // Orders for own units: faint for all, bold for selected.
     const o = this.orders.clear();
     for (let i = 0; i < n; i++) {
-      if (curr.get(i, "gone") > 0) continue;
+      if (this.waiting.has(i) || curr.get(i, "gone") > 0) continue;
       const order = curr.get(i, "order");
       const p = this.table && !s.deploying ? this.sprites[i].body : pos(i);
       if (this.preview.visible && this.ghosts.get(i)?.visible) continue;
@@ -898,6 +908,7 @@ export class BattleView {
       if (this.table && !sel && !s.deploying) continue;
       const ox = curr.get(i, "ox");
       const oy = curr.get(i, "oy");
+      if (!Number.isFinite(ox) || !Number.isFinite(oy)) continue;
       if (this.table) {
         const ink = this.table.art.ink;
         const color = hex((order === 2 ? ink?.attack : ink?.advance) ?? "#662913");
@@ -919,7 +930,7 @@ export class BattleView {
         }
         continue;
       }
-      if (!s.selected.has(c.unit)) continue;
+      if (!s.selected.has(c.unit) || !Number.isFinite(c.ox) || !Number.isFinite(c.oy)) continue;
       const p = pos(c.unit);
       dashLine(o, p.x, p.y, c.ox, c.oy, 10 * px, 6 * px);
       o.stroke({ width: 1.5 * px, color: c.order === 2 ? 0xb3322f : 0x1f2a44, alpha: 0.7 });
@@ -928,7 +939,7 @@ export class BattleView {
     if (s.selected.size === 1) {
       const i = [...s.selected][0];
       const range = this.info.units[i].range;
-      if (range > 0) {
+      if (range > 0 && !this.waiting.has(i)) {
         const p = pos(i);
         o.circle(p.x, p.y, range).stroke({ width: 1 * px, color: 0x1f2a44, alpha: 0.35 });
       }

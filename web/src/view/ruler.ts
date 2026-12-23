@@ -1,4 +1,5 @@
 import { Container, Graphics, Text } from "pixi.js";
+import { bearing } from "../orientation";
 import type { Vec2 } from "../generated/Vec2";
 
 /** A compass bearing and distance on the player's copy of the map. */
@@ -12,7 +13,7 @@ export class Ruler extends Container {
   private preview?: Vec2;
   active = false;
 
-  constructor(private readonly compass: Vec2) {
+  constructor(private readonly compass: Vec2, private readonly northAtBottom: boolean) {
     super();
     this.readout.anchor.set(.5);
   }
@@ -57,13 +58,13 @@ export class Ruler extends Container {
     }
     const dx = b.x - a.x, dy = b.y - a.y;
     const d = Math.hypot(dx, dy);
-    const bearing = Math.round(Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
+    const degrees = bearing(dx, dy, this.northAtBottom);
     for (const [color, weight] of [[0x321c0d, 4], [0xffdf95, 1.6]]) {
       g.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color, width: weight * px });
     }
     pin(a);
     pin(b);
-    this.readout.text = Math.round(d).toLocaleString() + " m  ·  " + bearing + "°";
+    this.readout.text = Math.round(d).toLocaleString() + " m  ·  " + degrees + "°";
     this.readout.scale.set(px);
     this.readout.position.set(a.x + dx / 2, a.y + dy / 2 - 21 * px);
     this.readout.visible = true;

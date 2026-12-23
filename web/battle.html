@@ -151,7 +151,9 @@
           <dl>
             <dt>Select</dt><dd>Click a unit · Shift-click to add · Shift-drag a box</dd>
             <dt>Move</dt><dd>Right-click the ground (groups keep their shape)</dd>
-            <dt>Attack</dt><dd>Right-click a visible enemy</dd>
+            <dt>Attack</dt><dd>Right-click an identified enemy formation.</dd>
+            <dt class="intel-help" hidden>Reports</dt><dd class="intel-help" hidden>Click a hatched area to read the account in camp or draft a screening order in battle. Faint ink means the report is old or sight was lost.</dd>
+            <dt class="drill-help" hidden>Drill</dt><dd class="drill-help" hidden>Choose deployed troops in Army. Set what they must see and how to respond. Each unit acts once on its own sight. Changes travel by messenger during battle.</dd>
             <dt class="rts-help">Melee</dt><dd class="rts-help">Amber marks frontal contact. Red marks a flank with one inward point or the rear with two. Several edges can light at once.</dd>
             <dt>Hold</dt><dd>H</dd>
             <dt class="rts-help">Line</dt><dd class="rts-help">Right-drag to deploy a line or order a march. Wheel changes formation. Reverse the drag or tap X to flip. Shift keeps spacing. Esc cancels.</dd>
@@ -167,6 +169,7 @@
       </aside>
       <template id="council">
         <nav id="council-nav" aria-label="Battle panels">
+          <button data-pane="reports" hidden>War council</button>
           <button data-pane="troops">Army</button>
           <button data-pane="commands">Commanders</button>
           <button data-pane="brief">Briefing</button>
@@ -180,7 +183,27 @@
             <span id="readout"></span>
           </button>
           <div id="banners" role="group" aria-label="Select troops"></div>
+          <form id="drill-editor" hidden aria-label="Standing drill">
+            <label>When seen<select id="drill-sees"><option value="">Any enemy</option></select></label>
+            <label>Within (m)<input id="drill-range" type="number" min="1" max="3000" placeholder="Any range"></label>
+            <label>Form<select id="drill-form" required></select></label>
+            <label>Then<select id="drill-then"><option value="Hold">Hold</option><option value="Move">Move</option><option value="Guard">Guard</option></select></label>
+            <div class="drill-tools">
+              <button type="button" id="drill-line">Draw trigger line</button>
+              <button type="button" id="drill-remove" aria-label="Remove trigger line" title="Remove trigger line">×</button>
+              <button type="button" id="drill-point">Pick a point</button>
+              <label>Radius (m)<input id="drill-radius" type="number" min="1" max="3000" value="150" required></label>
+            </div>
+            <div class="drill-actions">
+              <button type="button" id="drill-clear">Clear drill</button>
+              <button type="button" id="drill-back">Cancel</button>
+              <button type="submit" id="drill-save">Arm drill</button>
+            </div>
+            <small id="drill-hint" aria-live="polite"></small>
+          </form>
           <div id="actions">
+            <button id="drill" hidden title="Set a one-time response to an enemy sighting">Drill</button>
+            <button id="lift" hidden title="Return these formations to the Army tray">Lift</button>
             <button id="muster" title="Select all remaining units">Select all</button>
             <button id="general" title="Select the general (G)">General</button>
             <button id="march" title="Choose a destination on the map">Move</button>
@@ -190,6 +213,7 @@
           </div>
         </div>
         <div id="brief"></div>
+        <div id="reports" hidden></div>
       </template>
       <div id="end" hidden></div>
     </div>

@@ -116,6 +116,21 @@ export class Commanders {
     el("app").classList.remove("directing");
   }
 
+  draftScreen(p: Vec2) {
+    let slot = -1, distance = Infinity;
+    this.map.reports.forEach((r, i) => {
+      const d = Math.hypot(r.x - p.x, r.y - p.y);
+      if (d < distance) {
+        slot = i;
+        distance = d;
+      }
+    });
+    if (slot < 0) return this.news("No commander has reported a position.");
+    this.select(slot);
+    this.task.value = "Screen";
+    this.point(p);
+  }
+
   point(p: Vec2) {
     const { width, height } = this.info.map;
     if (p.x < 0 || p.y < 0 || p.x >= width || p.y >= height) {

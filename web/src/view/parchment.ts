@@ -13,7 +13,7 @@ export class Parchment {
   private readonly corners: { index: number; x: number; y: number; edge: number; depth: number }[] = [];
   private readonly gleams: Sprite[];
 
-  constructor(texture: Texture, private readonly width: number, private readonly height: number, soft: Texture) {
+  constructor(texture: Texture, private readonly width: number, private readonly height: number, soft: Texture, weight?: "crescent") {
     this.sheet = new MeshPlane({ texture, verticesX: 73, verticesY: 45 });
     const w = texture.width, h = texture.height;
     this.sheet.scale.set(width / w, height / h);
@@ -33,7 +33,7 @@ export class Parchment {
       gleam.blendMode = "add";
       return this.fittings.addChild(gleam);
     });
-    this.weights = paperweights(width, height);
+    this.weights = paperweights(width, height, weight);
     this.fittings.addChild(...this.weights);
   }
 

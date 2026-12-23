@@ -25,7 +25,24 @@ export type ToWorker =
   /** Battle seconds per real second; 0 pauses. */
   | { type: "speed"; ticksPerSecond: number };
 
+/** A sector identified by the general’s contact number, never an attack target. */
+export interface Estimate {
+  x: number; y: number; rx: number; ry: number;
+  side: number;
+  tag: string;
+  stale: boolean;
+  contact: number;
+  from: number;
+  source: string;
+  arrived: number;
+  blocks: [number, number];
+  /** Observation age in seconds, including any time before deployment. */
+  age: number;
+  report?: number;
+}
+
 export interface Frame {
+  estimates?: Estimate[];
   type: "frame";
   tick: number;
   tickFraction: number;
@@ -49,6 +66,7 @@ export interface Frame {
 export type FromWorker =
   | { type: "ready"; def: BattleDef; info: BattleInfo; unitFields: string[]; leaderFields: string[]; contactFields: string[]; courierFields: string[] }
   | Frame
+  | { type: "drillSent"; command: Extract<Command, {type: "Drill"}> }
   | { type: "rejected"; command: Command; reason: string }
   | { type: "error"; message: string };
 

@@ -8,7 +8,11 @@
         "open": (name: "Open order", frontage: 1.25, depth: 0.85, density: 0.65, form_secs: 15),
         "deep": (name: "Deep ranks", frontage: 0.65, depth: 1.45, density: 1.3, speed: 0.8, form_secs: 25),
     },
-    rules: (command: (links: ["messenger"])),
+    rules: (
+        command: (links: ["messenger"]),
+        movement: (keep_ranks: true),
+        intel: (resolve: 0.08, group_gap: 410, lost_after: 360),
+    ),
     links: {
         "horn": (name: "Horn", instant: true, base_delay: 5, range: 1400),
     },

@@ -1,0 +1,70 @@
+/* Pack-supplied scout paintings. Each sheet has two columns and three rows. */
+#reports {
+  display:grid; gap:clamp(12px,1.7vw,34px); align-items:stretch;
+  grid-template-columns:30% minmax(0,1fr);
+  padding:9px 2vw 12px; max-width:1690px; width:100%; margin:auto; height:100%;
+}
+.report-gallery { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:clamp(5px,1vw,18px); }
+.rts #side .report-gallery button {
+  background:#302014; border:1px solid #c59550; padding:0;
+  overflow:hidden; min-height:0; min-width:0;
+  box-shadow:0 0 0 2px #160b04,0 3px 8px #000a;
+  container-type:size;
+}
+.report-scene {
+  display:block; position:absolute; top:50%; left:50%; width:max(102%,154cqh);
+  aspect-ratio:1.5; background-image:var(--scenes); background-size:200% 300%;
+  transform:translate(-50%,-50%); transition:transform .4s ease;
+}
+.report-gallery button:is(:hover,:focus-visible) i { transform:translate(-50%,-50%) scale(1.065); }
+.report-gallery span {
+  position:absolute; inset:0; display:flex; align-items:flex-end; justify-content:center;
+  padding:0 3px 7px; font:bold clamp(13px,1.25vw,20px)/1.05 var(--serif); color:#fff1ce;
+  background:linear-gradient(transparent 43%,#140c0570 66%,#140a05f5);
+  box-shadow:inset 0 0 13px #10080699; text-shadow:0 2px 4px #100701,0 0 6px #000;
+}
+.rts #side .report-gallery [aria-pressed=true] {
+  border-color:#ffde94; box-shadow:0 0 0 2px #edb964,0 0 13px #edae4766;
+}
+.report-gallery .pinned::after {
+  content:"◆"; position:absolute; top:0; right:6px; padding:3px 6px 6px;
+  color:#ffe5a7; background:var(--faction); clip-path:polygon(0 0,100% 0,100% 100%,50% 80%,0 100%);
+}
+.report-preview { display:flex; align-items:center; gap:5%; min-width:0; }
+.report-preview .painting {
+  align-self:stretch; width:32%; min-width:75px; max-width:150px;
+  border:2px solid; border-image:var(--metal) 1;
+}
+.report-preview strong { display:block; font:clamp(17px,1.7vw,26px)/1.1 var(--serif); margin:4px 0 10px; }
+.report-preview p { font:clamp(14px,1.2vw,18px)/1.15 var(--serif); margin:4px 0 8px; }
+.report-preview small, .report-letter small { font:bold 10px/1.2 var(--sans); letter-spacing:.16em; text-transform:uppercase; color:#debb83; }
+.rts #side .report-preview button, #field-report button {
+  margin-right:6px; padding:5px 12px; font:bold 14px/1.2 var(--serif); color:#ffe9be;
+  border:1px solid #b58246; background:linear-gradient(#4a3020,#25170d); cursor:pointer;
+}
+.rts #side .report-preview button[aria-pressed=true] { background:var(--faction); }
+#field-report {
+  margin:auto; padding:0; width:min(460px,92vw); max-height:90dvh; color:#381b0a; background:#f0d5a1;
+  border:3px solid #b07736; box-shadow:0 0 0 2px #221308,0 25px 80px #000a; overflow-y:auto;
+}
+#field-report::backdrop { background:#130c0699; }
+.report-plate { position:relative; height:min(30dvh,272px); overflow:hidden; container-type:size; }
+.report-letter { padding:23px 7% 25px; background:linear-gradient(115deg,#7a3c131f,#fff5ca70,#9e5e2526); }
+.report-letter small { color:#7f4722; }
+.report-letter h2 { font:30px var(--serif); margin:5px 0 10px; color:inherit; text-transform:none; letter-spacing:0; }
+.report-letter p { margin:0 0 18px; font:18px/1.4 var(--serif); color:inherit; }
+@media (max-width:840px) and (min-height:541px), (max-width:619px) {
+  #reports { grid-template-columns:minmax(0,1fr); grid-template-rows:1fr 1fr; gap:9px; }
+  .report-gallery { grid-row:1; }
+  .report-preview { justify-content:center; }
+  .report-preview .painting { width:100px; }
+  .report-preview p { font-size:16px; }
+  .report-gallery span { font-size:clamp(12px,2.5vw,16px); }
+}
+@media (max-height:540px) and (min-width:620px), (min-width:841px) and (max-width:1030px) {
+  #reports { grid-template-columns:34% 1fr; padding:5px 1vw 7px; gap:10px; }
+  .report-preview strong { font-size:16px; margin:2px 0 5px; }
+  .report-preview p { font-size:13px; margin:2px 0 4px; }
+  .rts #side .report-preview button { padding:4px 8px; font-size:12px; }
+}
+.report-confidence { border-block:1px solid #8a54265c; padding:10px 0; margin:0 0 18px; font:italic 16px/1.35 var(--serif); color:#703915; }
