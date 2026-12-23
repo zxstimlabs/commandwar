@@ -114,21 +114,32 @@ pub(crate) fn lead_blocks(
         // Infantry can't catch routing men, so it doesn't try. A group must be
         // told apart before any of it can be attacked.
         let worth_chasing = |e: &Sized| !e.group && (my_role != Role::Foot || e.state != MoraleState::Routing);
-        if let Order::Attack { target } = u.order
-            && known.iter().any(|(id, e)| *id == target && worth_chasing(e))
-        {
-            continue;
-        }
-
         let reach = match my_role {
             Role::Mounted => Fx::from_int(1400),
             Role::Guns => Fx::from_int(1600),
             Role::Foot if lead.attacking => Fx::from_int(3000),
             Role::Foot => Fx::from_int(450),
         };
+        // When a line has opposition ahead, don't send the men across their
+        // neighbours to chase a better match on the far wing. Only use the
+        // commander's own reports. Horse remains free to work round the ends.
+        let viable = |e: &Sized| e.pos.distance(u.pos) <= reach && worth_chasing(e) && allowed(e.pos);
+        let in_file = |e: &Sized| {
+            let delta = e.pos - u.pos;
+            delta.dot(u.facing) > Fx::ZERO && delta.cross(u.facing).abs() <= t.frontage
+        };
+        let keep_file = view.era.rules.movement.keep_ranks
+            && my_role == Role::Foot
+            && known.iter().any(|(_, e)| viable(e) && in_file(e));
+        let suitable = |e: &Sized| !keep_file || in_file(e);
+        if let Order::Attack { target } = u.order
+            && known.iter().any(|(id, e)| *id == target && worth_chasing(e) && suitable(e))
+        {
+            continue;
+        }
         let best = known
             .iter()
-            .filter(|(_, e)| e.pos.distance(u.pos) <= reach && worth_chasing(e) && allowed(e.pos))
+            .filter(|(_, e)| viable(e) && suitable(e))
             .map(|(id, e)| {
                 // Spread out: each unit already on a target makes it less attractive.
                 let crowd = Fx::ONE + Fx::from_int(i64::from(targeted.get(id).copied().unwrap_or(0))) / 2;

@@ -71,6 +71,18 @@ impl Footprint {
         (mid - half, mid + half)
     }
 
+    /// Do the ranks share enough frontage to close straight ahead? At least a
+    /// quarter of the narrower projected front must overlap, not just a corner.
+    pub(crate) fn across_front(&self, other: &Footprint) -> bool {
+        if (other.center - self.center).dot(self.facing) <= self.half_depth {
+            return false;
+        }
+        let axis = self.across();
+        let (l, r) = self.span(axis);
+        let (a, b) = other.span(axis);
+        r.min(b) - l.max(a) >= (r - l).min(b - a) / 4
+    }
+
     /// The signed gap between two footprints: how far apart they are, or when
     /// they overlap, minus the least distance one must move to clear the other.
     pub fn gap(&self, other: &Footprint) -> Fx {

@@ -610,7 +610,26 @@ impl World {
             Some(c) if charging => c,
             _ => t.speed,
         } * pace;
-        Intent { running: charging, ..self.plan_march(i, tgt.pos, speed, Some(j)) }
+        let aim = if self.era.rules.movement.keep_ranks { self.approach(i, tgt) } else { tgt.pos };
+        Intent { running: charging, ..self.plan_march(i, aim, speed, Some(j)) }
+    }
+
+    fn approach(&self, i: usize, tgt: &Unit) -> Vec2 {
+        let u = &self.units[i];
+        let to_target = tgt.pos - u.pos;
+        // Formed ranks fight along their frontage. Steering every block at
+        // the centre of its target folds a line inwards and offers its flanks.
+        // Keep closing in the current file if the target already spans it,
+        // or if another visible front stands immediately across the approach.
+        let here = self.footprint(u.id);
+        let across = |e: &Unit| e.fighting() && here.across_front(&self.footprint(e.id));
+        let forward = to_target.dot(u.facing);
+        let in_file = across(tgt)
+            || (forward > to_target.cross(u.facing).abs()
+                && self.units.iter().enumerate().any(|(k, e)| {
+                    e.side != u.side && e.seen_by(u.side) && across(e) && self.within(i, k, here.half_width * 2)
+                }));
+        if in_file { u.pos + u.facing * forward } else { tgt.pos }
     }
 
     /// The enemy block unit `i` is ordered to close with: its attack's target,
@@ -677,6 +696,15 @@ impl World {
         if dist > range || in_front(j) {
             return None;
         }
+        // A closer threat on a wing does not make the whole firing line
+        // turn away from an opponent still bearing down on its front.
+        if self.era.rules.movement.keep_ranks
+            && self.units.iter().enumerate().any(|(k, e)| {
+                e.side != u.side && visible(k) && u.pos.distance_sq(e.pos) <= range * range && in_front(k)
+            })
+        {
+            return None;
+        }
         Some(self.units[j].pos - u.pos)
     }
 
@@ -688,18 +716,30 @@ impl World {
         if dir == Vec2::ZERO {
             return Intent::stay(u.pos, None);
         }
-        if u.facing.dot(dir) < MARCH_ALIGNED {
+        // Dress the last few paces of a drawn rank without turning the
+        // entire block sideways, then back again. Keep obstacle checks.
+        let ranks = self.era.rules.movement.keep_ranks;
+        let dressing = ranks
+            && matches!(u.order, Order::Move { facing: Some(f), .. } if u.facing.dot(f) >= FACED)
+            && u.pos.distance(to) <= self.frontage(u.id) / 2;
+        if !dressing && u.facing.dot(dir) < MARCH_ALIGNED {
             // Wheel before stepping off.
             return Intent::busy(u.pos, Some(dir));
         }
-        let go = |dest: Vec2| Intent { dest, ..Intent::busy(u.pos, Some(dir)) };
+        let go = |dest: Vec2| Intent { dest, ..Intent::busy(u.pos, (!dressing).then_some(dir)) };
         // Straight on if the way is clear.
         let straight = self.step_towards(u.pos, to, speed);
         let Some(j) = self.in_the_way(i, straight) else { return go(straight) };
         // Else edge round whoever is in the way on the side away from it,
         // obliquely, then by a sidestep along it; only on that side, or a block
         // hemmed in on both would dither between them. Its target it closes with.
-        if Some(j) != target {
+        // Do not orbit an occupied destination or slide around the enemy
+        // rank in front to get at a more distant target.
+        let may_detour = !ranks
+            || (!dressing
+                && self.units[j].side == u.side
+                && self.footprint(u.id).at(to).gap(&self.footprint(self.units[j].id)) >= Fx::ZERO);
+        if may_detour && Some(j) != target {
             let dist = u.pos.distance(to);
             let away = if dir.cross(self.units[j].pos - u.pos) > Fx::ZERO { -Fx::ONE } else { Fx::ONE };
             for angle in [OBLIQUE, HALF_PI] {
@@ -1125,6 +1165,12 @@ impl World {
             let turn_secs = self.era.unit_type(self.units[i].kind).turn_secs;
             let u = &mut self.units[i];
             if !u.active() {
+                continue;
+            }
+            // resolve_contact can lock a new pair after the march was
+            // planned. Neither may take one last step or wheel through it.
+            if self.era.rules.movement.keep_ranks && u.melee_with.is_some() && !it.fleeing {
+                u.moving = false;
                 continue;
             }
             if let Some(face) = it.face {

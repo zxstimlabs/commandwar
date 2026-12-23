@@ -17,6 +17,7 @@ const SOUTH: Vec2 = Vec2::new(Fx::ZERO, Fx::ONE);
 /// A flat, empty field. Its line infantry close to hand-to-hand rather than
 /// halting to fire, so that lines meet.
 const FIELD: &str = r##"(
+    rules: (movement: (keep_ranks: true)),
     blocks: { "line_infantry": (engage_range: 0) },
     scenarios: {
         "drill_field": (
@@ -151,4 +152,43 @@ fn everything_in_front_of_a_wide_line_strikes_its_front() {
     // Beyond its end the angle counts from the end: 45° off it is still in front.
     assert_eq!(from(1180, 1190), Aspect::Front);
     assert_eq!(from(1180, 1280), Aspect::Flank);
+}
+
+#[test]
+fn offset_fronts_close_without_turning_inwards() {
+    let mut w = field();
+    let (first, second, foe) = (unit_named(&w, "First"), unit_named(&w, "Second"), unit_named(&w, "Foe"));
+    place(&mut w, second, 300, 1800, NORTH);
+    place(&mut w, foe, 1080, 1180, SOUTH);
+    w.update_spotting();
+    for (side, unit, enemy) in [(BLUE, first, foe), (RED, foe, first)] {
+        let target = w.picture(side).contact_of(enemy).unwrap();
+        w.apply(side, &Command::Order { unit, order: Order::Attack { target } }).unwrap();
+    }
+    start(&mut w);
+    for _ in 0..300 {
+        w.step();
+        assert_eq!(w.unit(first).facing, NORTH);
+        assert_eq!(w.unit(foe).facing, SOUTH);
+        if w.unit(first).melee_with == Some(foe) {
+            assert_eq!(w.struck_on(first, w.unit(foe).pos), Aspect::Front);
+            return;
+        }
+    }
+    panic!("offset ranks did not meet");
+}
+
+#[test]
+fn a_block_dresses_sideways_without_exposing_its_flank() {
+    let mut w = field();
+    let unit = unit_named(&w, "First");
+    let to = Vec2::from_int(1050, 1300);
+    w.apply(BLUE, &Command::Order { unit, order: Order::Move { to, facing: Some(NORTH) } }).unwrap();
+    start(&mut w);
+    for _ in 0..100 {
+        w.step();
+        assert_eq!(w.unit(unit).facing, NORTH);
+    }
+    assert_eq!(w.unit(unit).order, Order::Hold);
+    assert!(w.unit(unit).pos.distance(to) <= Fx::from_int(5));
 }

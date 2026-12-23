@@ -265,6 +265,8 @@ pub struct CohesionRules {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MovementRules {
+    /// Keep formed fronts aligned when closing and choosing attack lanes.
+    pub keep_ranks: bool,
     /// Routing troops run this much faster than they march (or charge, if faster).
     pub rout_speed: Fx,
     /// Uphill slows units: speed × (1 − grade × this), at most −`max_climb_penalty`.
@@ -279,6 +281,7 @@ pub struct MovementRules {
 impl Default for MovementRules {
     fn default() -> Self {
         MovementRules {
+            keep_ranks: false,
             rout_speed: Fx::ratio(13, 10),
             climb_penalty: Fx::from_int(4),
             max_climb_penalty: Fx::ratio(6, 10),
