@@ -98,6 +98,7 @@ impl World {
         if self.phase != Phase::Battle {
             return events;
         }
+        let drills = self.drills_known();
         self.tick += 1;
         self.update_weather(&mut events);
         self.deliver_couriers(&mut events);
@@ -105,6 +106,7 @@ impl World {
         self.move_generals();
         if self.tick.is_multiple_of(SPOT_EVERY) {
             self.update_spotting();
+            self.fire_drills();
         }
         let intents: Vec<Intent> = (0..self.units.len()).map(|i| self.plan(i)).collect();
         let mut hits = Vec::new();
@@ -116,6 +118,7 @@ impl World {
         self.update_cohesion(&intents);
         self.update_morale(&mut events);
         self.send_reports();
+        self.drill_news(&drills, &mut events);
         self.react(&events);
         self.run_hooks(&mut events);
         self.check_end(&mut events);
@@ -240,6 +243,10 @@ impl World {
                 u.cohesion.re_form(cohesion_rules);
             }
             Message::Attach(to) => u.leader = to,
+            Message::Drill(drill) => {
+                u.drill = drill.map(|d| *d);
+                u.drill_fired = false;
+            }
             _ => {}
         }
         u.ack_due = Some(sent);
@@ -1360,7 +1367,7 @@ impl World {
 }
 
 /// Whole ticks to cover `secs`, rounded up.
-fn whole_secs(secs: Fx) -> u32 {
+pub(crate) fn whole_secs(secs: Fx) -> u32 {
     let t = secs / TICK_SECS;
     (t.floor_int() + i64::from(!t.fract().is_zero())).clamp(0, i64::from(u32::MAX / 2)) as u32
 }

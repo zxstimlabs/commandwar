@@ -481,6 +481,23 @@ The general may order any block directly. Nothing forbids it, but it costs:
   commander's orders no longer reach it. The general hands it back explicitly
   (`Attach`), and can put it under another commander the same way.
 
+A **drill** is a standing order for one block to take up a formation by itself
+when it sees something: "open ranks if elephants cross the stream, then rally
+on the standard". Its cue is the enemy types the block takes what it sees for
+(by tag), and optionally a line the enemy must cross or a distance. It names
+the formation to take up and what to do after, a move or a guard, or holding.
+
+- **Set beforehand.** Before the battle a drill takes effect at once. During
+  the battle it rides like an order.
+- **On the block's own eyes.** The block judges its cue from what it sees itself,
+  not from its general's picture or the truth. An unsure sighting can mistake one
+  type for another sharing its first tag, so a drill can misfire, or fail to fire.
+- **Once.** It outlasts new orders until it fires or is cleared. Once it fires,
+  the next order replaces what it started. A block routing or locked hand to
+  hand doesn't drill, and stays armed.
+- **Heard of late.** The general learns that it fired, or that it was cleared,
+  only from the block's next report, or by watching it happen.
+
 ### 7.3 Links
 
 Orders, directives, reports and signals travel over links that War Packs define:

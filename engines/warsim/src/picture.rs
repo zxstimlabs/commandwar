@@ -21,6 +21,7 @@ use warcomputer::{IntelRules, MoraleState};
 
 use crate::data::{FormationId, LinkId, ReportDef, UnitTypeId};
 use crate::directive::Directive;
+use crate::drill::DrillStatus;
 use crate::world::{Gone, LeaderId, Order, Post, SideId, UnitId, World};
 
 /// An enemy contact, numbered by the side that sees it.
@@ -215,6 +216,9 @@ pub struct OwnEntry {
     pub in_melee: bool,
     pub times_routed: u8,
     pub gone: Option<Gone>,
+    /// Its drill: none, armed, or fired.
+    #[serde(default)]
+    pub drill: DrillStatus,
     /// The tick all this was true.
     pub seen: u32,
     /// The tick it reached the picture's holder.
@@ -374,6 +378,11 @@ impl World {
             in_melee: u.melee_with.is_some(),
             times_routed: u.times_routed,
             gone: u.gone,
+            drill: match (&u.drill, u.drill_fired) {
+                (Some(_), _) => DrillStatus::Armed,
+                (None, true) => DrillStatus::Fired,
+                (None, false) => DrillStatus::None,
+            },
             seen: self.tick,
             arrived: self.tick,
             by: None,

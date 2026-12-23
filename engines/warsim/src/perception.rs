@@ -9,6 +9,7 @@ use warcomputer::weather::GroundNow;
 
 use crate::data::{Era, FormationId, Rect, UnitTypeId};
 use crate::directive::Directive;
+use crate::drill::DrillStatus;
 use crate::map::Map;
 use crate::picture::{ContactId, Source};
 use crate::world::{LeaderId, Order, Phase, Post, SideId, UnitId, World};
@@ -36,6 +37,8 @@ pub struct OwnUnit {
     pub in_melee: bool,
     /// Missiles left per man; `None` when unlimited.
     pub ammo: Option<Fx>,
+    /// Its drill: none, armed, or fired.
+    pub drill: DrillStatus,
     /// The tick all this was true.
     pub seen: u32,
 }
@@ -165,6 +168,7 @@ impl World {
                 order_pending: picture.awaiting(Post::Unit(id), self.tick),
                 in_melee: e.in_melee,
                 ammo: e.ammo,
+                drill: e.drill,
                 seen: e.seen,
             })
             .collect();

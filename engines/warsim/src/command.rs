@@ -7,6 +7,7 @@ use warcomputer::weather::signal_reach;
 
 use crate::data::{FormationId, Link, LinkId, SignalId};
 use crate::directive::{Directive, Trigger};
+use crate::drill::Drill;
 use crate::event::Event;
 use crate::world::{Courier, LeaderId, Message, Order, Phase, Post, SideId, UnitId, World};
 
@@ -42,6 +43,14 @@ pub enum Command {
     /// Give a signal: every commander below the sender within reach of the
     /// signal's link hears it.
     Signal { signal: SignalId },
+    /// Arm a block with a drill, or with `None` disarm it. Before the battle it
+    /// takes effect at once; during it a messenger carries it. A drill outlasts
+    /// new orders until it fires, which it does once, on what the block sees.
+    Drill {
+        unit: UnitId,
+        #[cfg_attr(feature = "ts", ts(optional = nullable))]
+        drill: Option<Drill>,
+    },
     /// Put a block under a commander, or with `None`, under the general himself.
     /// The general only. During the battle it is a message to the block.
     Attach {
@@ -274,10 +283,35 @@ impl World {
                     Phase::Ended { .. } => return Err(CommandError::WrongPhase),
                 }
             }
+            Command::Drill { unit, ref drill } => {
+                self.check_under(by, unit)?;
+                if let Some(d) = drill {
+                    self.check_drill(by, unit, d)?;
+                }
+                let drill = drill.clone().map(|d| Drill { then: d.then.map(unit_facing), ..d });
+                match self.phase {
+                    Phase::Deployment => {
+                        let u = &mut self.units[unit.index()];
+                        u.drill = drill;
+                        u.drill_fired = false;
+                    }
+                    Phase::Battle => {
+                        let links = self.unit_type(unit).link_ids.clone();
+                        let message = Message::Drill(drill.map(Box::new));
+                        events.push(match self.send(by, Post::Unit(unit), message, &links) {
+                            Some((eta, link)) => Event::OrderSent { side, unit, eta, link, by: leader },
+                            None => Event::OrderNotSent { side, unit, by: leader },
+                        });
+                    }
+                    Phase::Ended { .. } => return Err(CommandError::WrongPhase),
+                }
+            }
         }
         // With the clock stopped there is no next tick to refresh the
         // planning map after changing formation or giving opening orders.
-        if self.phase == Phase::Deployment && matches!(cmd, Command::Form { .. } | Command::Order { .. }) {
+        if self.phase == Phase::Deployment
+            && matches!(cmd, Command::Form { .. } | Command::Order { .. } | Command::Drill { .. })
+        {
             self.update_spotting();
         }
         Ok(events)
@@ -322,6 +356,25 @@ impl World {
             Order::Guard { at, radius, .. } if self.map.in_bounds(at) && radius >= Fx::ZERO => Ok(()),
             Order::Guard { .. } => Err(CommandError::OffMap),
         }
+    }
+
+    /// A drill `unit` can carry out. Its order names no enemy: no one can know
+    /// which it will meet.
+    fn check_drill(&self, by: Post, unit: UnitId, d: &Drill) -> Result<(), CommandError> {
+        if !self.unit_type(unit).formation_ids.contains(&d.form) {
+            return Err(CommandError::UnknownFormation);
+        }
+        match d.then {
+            Some(Order::Attack { .. }) => return Err(CommandError::BadTarget),
+            Some(order) => self.check_order(by, &order)?,
+            None => {}
+        }
+        let on_map = |p: Vec2| self.map.in_bounds(p);
+        let line_ok = d.when.across.is_none_or(|(a, b)| on_map(a) && on_map(b) && a != b);
+        if !line_ok || d.when.within.is_some_and(|w| w < Fx::ZERO) {
+            return Err(CommandError::OffMap);
+        }
+        Ok(())
     }
 
     fn check_directive(&self, d: &Directive) -> Result<(), CommandError> {

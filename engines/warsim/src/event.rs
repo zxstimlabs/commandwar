@@ -112,6 +112,13 @@ pub enum Event {
         winner: Option<SideId>,
         reason: EndReason,
     },
+    /// A general learns that a block's drill fired, or with `fired` false, that
+    /// it was cleared: from the block's report, or seeing it himself.
+    DrillReported {
+        side: SideId,
+        unit: UnitId,
+        fired: bool,
+    },
     /// A pack's hooks failed and are off for the rest of the battle: a notice
     /// for the pack's author, the same on every machine.
     HookStopped {

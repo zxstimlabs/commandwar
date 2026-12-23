@@ -12,6 +12,7 @@ use crate::data::{
     WeatherId,
 };
 use crate::directive::Directive;
+use crate::drill::Drill;
 use crate::footprint::Footprint;
 use crate::map::Map;
 use crate::picture::{Briefing, ContactId, Observation, Picture, Report};
@@ -121,6 +122,9 @@ pub enum Message {
     Attach(Option<LeaderId>),
     /// To a commander.
     Directive(Directive),
+    /// To a block: arm it with this drill, or with `None` disarm it. Its order
+    /// stays as it was.
+    Drill(Option<Box<Drill>>),
     /// To a commander: a signal was given.
     Signal(SignalId),
     /// Up the chain, to the sender's superior.
@@ -194,6 +198,11 @@ pub struct Unit {
     pub leader: Option<LeaderId>,
     /// Who gave its current order: an attack names a contact in his picture.
     pub order_by: Post,
+    /// The drill it is armed with, if any, and whether its last one fired.
+    #[serde(default)]
+    pub drill: Option<Drill>,
+    #[serde(default)]
+    pub drill_fired: bool,
 }
 
 impl Unit {
@@ -359,6 +368,10 @@ pub struct World {
     /// Draws for how observers misjudge what they see. Kept apart from `rng` so
     /// that what each side believes never changes how blows fall.
     pub(crate) intel_rng: Rng,
+    /// Decided by the seed: which enemies each block mistakes, judging its
+    /// drill's cue for itself.
+    #[serde(default)]
+    pub(crate) salt: u64,
 }
 
 impl World {
@@ -502,6 +515,8 @@ impl World {
                     reported: Vec::new(),
                     leader: ud.command.as_deref().and_then(leader_of),
                     order_by: Post::General(side),
+                    drill: None,
+                    drill_fired: false,
                 });
             }
         }
@@ -544,6 +559,7 @@ impl World {
             next_courier: 0,
             rng: Rng::new(seed, 0),
             intel_rng: Rng::new(seed, 7),
+            salt: Rng::new(seed, SALT_STREAM).fingerprint(),
         };
         for (s, reports) in briefings.into_iter().enumerate() {
             world.brief(SideId(s as u8), reports);
@@ -872,6 +888,11 @@ impl World {
             if let Some(l) = u.leader {
                 h.write_u64(u64::from(l.0) | 1 << 32);
             }
+            // Only for blocks with drills, so battles without keep their checksums.
+            if u.drill.is_some() || u.drill_fired {
+                let form = u.drill.as_ref().map_or(0, |d| u64::from(d.form.0) + 1);
+                h.write_u64(form << 8 | u64::from(u.drill_fired) | 1 << 44);
+            }
         }
         for c in &self.couriers {
             match (c.unit(), c.leader()) {
@@ -915,6 +936,9 @@ impl World {
 /// The random stream the weather's changes are decided by, apart from the
 /// battle's own so that weather leaves every other draw as it was.
 const WEATHER_STREAM: u64 = 11;
+
+/// The stream `World::salt` comes from.
+const SALT_STREAM: u64 = 13;
 
 /// The conditions modifiers test: the scenario's, and the weather's key and tags.
 fn conditions_in(scenario: &[String], era: &Era, weather: Option<WeatherId>) -> Vec<String> {

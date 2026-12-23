@@ -10,12 +10,14 @@ use std::collections::BTreeMap;
 
 use cw_game::{Game, battles, load_world};
 use cw_pack::Library;
-use warsim::{Command, Event, Gone, LeaderId, Message, MoraleState, Order, Phase, Post, SideId, Source, Task, UnitId};
+use warsim::{
+    Command, DrillStatus, Event, Gone, LeaderId, Message, MoraleState, Order, Phase, Post, SideId, Source, Task, UnitId,
+};
 use wasm_bindgen::prelude::*;
 
 const UNIT_FIELDS: &[&str] = &[
     "x", "y", "fx", "fy", "men", "morale", "state", "gone", "order", "ox", "oy", "target", "eta", "fire", "melee",
-    "elev", "routed", "ammo", "form", "disorder", "fatigue", "age", "by", "cmd", "ofx", "ofy", "guard",
+    "elev", "routed", "ammo", "form", "disorder", "fatigue", "age", "by", "cmd", "ofx", "ofy", "guard", "drill",
 ];
 const LEADER_FIELDS: &[&str] = &["x", "y", "age", "by", "task", "ax", "ay", "waiting", "pending", "eta"];
 const CONTACT_FIELDS: &[&str] = &[
@@ -210,6 +212,7 @@ impl Battle {
     /// Targets are the viewer's contact ids. `order` is 0 hold, 1 move, 2 attack
     /// or 3 guard, aimed at `ox, oy` (a guard's post). `ofx, ofy` is the facing a
     /// move ends in or a guard keeps, or zeros; `guard` the radius it guards, or 0.
+    /// `drill` is its drill as last heard: 0 none, 1 armed, 2 fired.
     pub fn units(&self) -> Vec<f32> {
         let w = &self.game.world;
         let picture = w.picture(self.viewer);
@@ -267,6 +270,11 @@ impl Battle {
                 ofx,
                 ofy,
                 guard_radius(&ordered),
+                match e.drill {
+                    DrillStatus::None => 0.0,
+                    DrillStatus::Armed => 1.0,
+                    DrillStatus::Fired => 2.0,
+                },
             ]);
         }
         out
@@ -383,8 +391,8 @@ impl Battle {
     /// The general's messages still on their way: one row of `courierFields()`
     /// each. `unit` is an index into `BattleInfo::units`, or −1; `leader` one into
     /// `BattleInfo::leaders`, or −1. `order` is 0 for hold (or a formation or a
-    /// change of command), 1 move, 2 attack, 3 a directive, 4 a signal and 5 a
-    /// guard, with its place at `ox, oy`; the facing a move ends in or a guard
+    /// change of command), 1 move, 2 attack, 3 a directive, 4 a signal, 5 a
+    /// guard and 6 a drill (or clearing one), with its place at `ox, oy`; the facing a move ends in or a guard
     /// keeps is `ofx, ofy`, or zeros, and the radius a guard holds `guard`, or 0.
     /// A messenger is drawn where it should be by now; whether it is is anyone's
     /// guess.
@@ -402,6 +410,7 @@ impl Battle {
                 Message::Order(Order::Guard { at, .. }) => (5.0, *at),
                 Message::Directive(d) => (3.0, d.at),
                 Message::Signal(_) => (4.0, dest),
+                Message::Drill(_) => (6.0, dest),
                 _ => (0.0, dest),
             };
             let [ofx, ofy] = match &c.message {
@@ -450,6 +459,8 @@ impl Battle {
                 | Event::DirectiveNotSent { side, by, .. }
                 | Event::DirectiveAcknowledged { side, by, .. }
                 | Event::SignalGiven { side, by, .. } => *side == self.viewer && by.is_none(),
+                // Only once its report reaches him, or he sees it.
+                Event::DrillReported { side, .. } => *side == self.viewer,
                 // Everyone sees an army melt away.
                 Event::UnitLost { unit, .. } => !own(unit),
                 Event::OrderReceived { .. }

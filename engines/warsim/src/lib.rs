@@ -23,6 +23,7 @@
 mod command;
 pub mod data;
 mod directive;
+mod drill;
 mod event;
 mod footprint;
 pub mod hooks;
@@ -41,6 +42,7 @@ pub use data::{
     WeatherPlanDef,
 };
 pub use directive::{Directive, Limit, Task, Trigger};
+pub use drill::{Cue, Drill, DrillStatus};
 pub use event::{EndReason, Event};
 pub use footprint::Footprint;
 pub use hooks::{Hook, HookState};
